@@ -270,6 +270,20 @@ public class W2PCore
         
         skipNextCooldown = true;
         
+        RequestQueue request = requestQueue.First();
+        var levelIndex = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(r => r.UID == request.uid);
+        ZeepkistNetwork.CurrentLobby.Playlist.RemoveAt(levelIndex);
+        int playlistCount = ZeepkistNetwork.CurrentLobby.Playlist.Count;
+        
+        if (levelIndex < ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex)
+            --ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex;
+        if (levelIndex == ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex)
+            ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex = 0;
+        if (ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex >= playlistCount)
+            ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex = 0;
+
+        asyncUpdateServerPlaylist();
+        
         requestQueue.RemoveAt(0);
         updateRequestQueueCount();
         
