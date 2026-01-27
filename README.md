@@ -42,7 +42,14 @@ The commands will disable when updated, so you will need to enable them again if
 4. Edit the **Status Indicator** button and find **Streamer.bot: No Instance Found** click the ⚙️ button. Then simply click **New** and then just click **Save**. (you only need to do this for one button)
 5. Now scroll to the bottom and find **Import** and then open **[StreamDeck.txt](Examples/StreamDeck.txt)** it has two sections find the **Track Queue** block and copy the data and paste it in, and choose import.
 6. Repeat the same process in step 5, for the **Action** button, using the **Skip Next Track Request** data
-6. Now simply request some tracks and try it out.
+7. Now simply request some tracks and try it out.
+### Alternative Stream Deck Setup
+This method requires atleast StreamDeck 6.8, though this was tested and exported with 7.2 and may not work for older versions, if so use the above method.
+1. Follow steps 1-4 above
+2. You can download the profile or individual buttons from [Examples](Examples/)
+3. Double click on the downloaded file
+4. If it is a Button, Right-click > Paste to add the button, if the profile it will prompt you to import it.
+
 
 ## Zua Setup
 So this is more complex as it requires coding, but it is possible.<br>
