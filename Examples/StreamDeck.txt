@@ -10,3 +10,15 @@ Skip Next Track Request
 ---------------------------
 
 {"version":"1.1.1.2","action":"bot.streamer.streamdeck.action","settings":{"id":"Ygg12-198O5195u1_FzoC","title":{"0":"Skip Next\n\nTrack \nRequest"},"backgroundSrcMap":{"0":""},"backgroundColorMap":{"0":null},"keyDownAction":{"id":"f4ddba3e-e266-4d32-94a5-dbac3de8c2c7","name":"QueueSkipNext","args":[]},"keyUpAction":{"id":"","name":"","args":[]},"keyDownLongAction":{"id":"","name":"","args":[]}}}
+
+
+---------------------------
+Toggle Track Request
+---------------------------
+{"version":"1.1.1.2","action":"bot.streamer.streamdeck.action","settings":{"id":"nFj6PhATyocP_7L_6-zkI","title":{"0":"Toggle\n\n\nTrack\nRequest"},"backgroundSrcMap":{"0":""},"backgroundColorMap":{"0":null},"keyDownAction":{"id":"a1752769-273d-4ed0-af7c-1f2808375637","name":"ToggleAddWorkshopItem","args":[]},"keyUpAction":{"id":"","name":"","args":[]},"keyDownLongAction":{"id":"","name":"","args":[]}}}
+
+
+---------------------------
+Toggle Shuffle
+---------------------------
+{"version":"1.1.1.2","action":"bot.streamer.streamdeck.action","settings":{"id":"YgjdhaVfJP3H5Qafk9J1L","title":{"0":"Toggle\n\n\n\nShuffle"},"backgroundSrcMap":{"0":""},"backgroundColorMap":{"0":null},"keyDownAction":{"id":"75c10d30-1d37-4295-83e3-db0dc92dc15d","name":"ToggleShuffle","args":[]},"keyUpAction":{"id":"","name":"","args":[]},"keyDownLongAction":{"id":"","name":"","args":[]}}}
