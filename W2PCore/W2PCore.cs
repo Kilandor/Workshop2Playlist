@@ -15,13 +15,11 @@ public class RequestQueue
 {
     public string name { get; set; }
     public string uid { get; set; }
-    public int index { get; set; }
 
-    public RequestQueue(string trackName, string trackUID, int playlistIndex)
+    public RequestQueue(string trackName, string trackUID)
     {
         name = trackName;
         uid = trackUID;
-        index = playlistIndex;
     }
 }
 public class W2PCore
@@ -123,7 +121,7 @@ public class W2PCore
                         // Call your function
                         PlaylistItem playlistItem = new PlaylistItem(uid, workshopId, name, author);
                         MultiplayerApi.AddLevelToPlaylist(playlistItem, false);
-                        requestQueue.Add(new(name, uid, ZeepkistNetwork.CurrentLobby.Playlist.Count - 1));
+                        requestQueue.Add(new(name, uid));
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
                         lastAuthor = author;
@@ -188,14 +186,25 @@ public class W2PCore
         }
 
         RequestQueue request = requestQueue.First();
+        var levelIndex = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(r => r.UID == request.uid);
+        if (levelIndex == -1)
+        {
+            Utilities.sendMessenger("Next level not found in playlist, skipping.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                
+            requestQueue.RemoveAt(0);
+            updateRequestQueueCount();
+            if(requestQueue.Count > 0)
+                nextRequestQueue();
+            return;
+        }
 
-        if (ZeepkistNetwork.CurrentLobby.NextPlaylistIndex == request.index)
+        if (ZeepkistNetwork.CurrentLobby.NextPlaylistIndex == levelIndex)
         {
             Utilities.sendMessenger("Next requested track is already queued.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             return;
         }
 
-        MultiplayerApi.SetNextLevelIndex(request.index);
+        MultiplayerApi.SetNextLevelIndex(levelIndex);
         Utilities.sendMessenger($"Requested track {request.name} queued next.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
     }
     
