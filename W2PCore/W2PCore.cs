@@ -291,4 +291,24 @@ public class W2PCore
         skipNextCooldown = false;
     }
     
+    private bool toggleShuffleCooldown;
+    public async Task toggleShuffle()
+    {
+        if (toggleShuffleCooldown)
+            return;
+        
+        toggleShuffleCooldown = true;
+        
+        ZeepkistNetwork.CurrentLobby.PlaylistRandom = !ZeepkistNetwork.CurrentLobby.PlaylistRandom;
+        asyncUpdateServerPlaylist();
+        if(ZeepkistNetwork.CurrentLobby.PlaylistRandom)
+            Utilities.sendMessenger("Enabled Playlist Shuffle", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        else
+            Utilities.sendMessenger("Disabled Playlist Shuffle", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        
+        await Task.Delay(2000);
+        toggleShuffleCooldown = false;
+        
+    }
+    
 }
