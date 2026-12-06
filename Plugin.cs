@@ -78,7 +78,7 @@ public class Plugin : BaseUnityPlugin
     
     public static void OnStreamerbotUDPEvent(string json)
     {
-        if (!Utilities.IsOnlineHost() || !Plugin.Instance.modEnabled.Value)
+        if (!Utilities.CanControlPlaylist())
             return;
     
         Utilities.Log($"Received StreamerBot message: {json}", Utilities.LogLevel.Debug);
@@ -129,7 +129,7 @@ public class Plugin : BaseUnityPlugin
     
     private void Update()
     {
-        if (Input.GetKeyDown(keyQueueNext.Value))
+        if (Input.GetKeyDown(keyQueueNext.Value) && Utilities.CanControlPlaylist())
         {
             Core.nextRequestQueue();
         }

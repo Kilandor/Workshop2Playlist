@@ -15,6 +15,12 @@ public partial class Utilities
     {
         return ZeepkistNetwork.IsConnectedToGame && ZeepkistNetwork.IsMasterClient;
     }
+
+    //Check the mod is enabled and we are hosting, so queue/playlist actions are valid
+    public static bool CanControlPlaylist()
+    {
+        return Plugin.Instance.modEnabled.Value && IsOnlineHost();
+    }
     
     //quickly format chat messages
     public static Dictionary<string, string> formatChatMessage(string prefix, string message,

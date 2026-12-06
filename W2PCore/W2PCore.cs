@@ -250,7 +250,7 @@ public class W2PCore
 
     public void levelLoaded()
     {
-        if(requestQueue.Count == 0)
+        if(requestQueue.Count == 0 || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
         
         //find the index of the level in the queue ( if it exists)
