@@ -26,6 +26,8 @@ public class W2PCore
 {
     List<RequestQueue> requestQueue = new List<RequestQueue>();
     private static readonly SemaphoreSlim updatePlaylistQueue = new SemaphoreSlim(1, 1);
+    // One shared client; creating one per request can exhaust sockets.
+    private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
     public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "")
     {
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
@@ -67,12 +69,10 @@ public class W2PCore
             return false;
         }
 
-        using HttpClient client = new HttpClient();
-        client.Timeout = TimeSpan.FromSeconds(60);
         try
         {
             // Fetch the API response
-            HttpResponseMessage response = await client.GetAsync(apiUrlBase+Uri.EscapeDataString(workshopUrl));
+            HttpResponseMessage response = await httpClient.GetAsync(apiUrlBase+Uri.EscapeDataString(workshopUrl));
             string responseBody = await response.Content.ReadAsStringAsync();
             // Non-2xx without a JSON body (proxy error page, outage) gets a clear
             // message; a JSON error body still falls through to the normal handling.
