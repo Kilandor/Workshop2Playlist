@@ -161,7 +161,7 @@ public class W2PCore
                         Utilities.sendMessenger("Added "+lastTrack+" by "+lastAuthor+" to the playlist.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
                    
                     
-                    asyncUpdateServerPlaylist();
+                    asyncUpdateServerPlaylist().Forget("Update server playlist");
                     if (user != "" && rewardId != "" && redemptionId != "")
                     {
                         argsObj["status"] = true;
@@ -319,7 +319,7 @@ public class W2PCore
                 if (lobby.NextPlaylistIndex >= playlistCount)
                     lobby.NextPlaylistIndex = 0;
 
-                asyncUpdateServerPlaylist();
+                asyncUpdateServerPlaylist().Forget("Update server playlist");
             }
 
             requestQueue.RemoveAt(0);
@@ -342,7 +342,7 @@ public class W2PCore
         toggleShuffleCooldown = true;
         
         ZeepkistNetwork.CurrentLobby.PlaylistRandom = !ZeepkistNetwork.CurrentLobby.PlaylistRandom;
-        asyncUpdateServerPlaylist();
+        asyncUpdateServerPlaylist().Forget("Update server playlist");
         if(ZeepkistNetwork.CurrentLobby.PlaylistRandom)
             Utilities.sendMessenger("Enabled Playlist Shuffle", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
         else

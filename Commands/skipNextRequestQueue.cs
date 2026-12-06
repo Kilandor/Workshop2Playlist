@@ -15,7 +15,7 @@ internal class SkipNextRequestQueue : ILocalChatCommand
             ChatApi.AddLocalMessage("W2P: you must be hosting an online lobby with the mod enabled.");
             return;
         }
-        Plugin.Core.skipNextRequestQueue();
+        Plugin.Core.skipNextRequestQueue().Forget("Skip next request");
         ChatApi.AddLocalMessage("W2P skipped next request in queue.");
     }
 }

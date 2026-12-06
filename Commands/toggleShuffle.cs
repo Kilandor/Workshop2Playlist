@@ -15,6 +15,6 @@ internal class ToggleShuffle : ILocalChatCommand
             ChatApi.AddLocalMessage("W2P: you must be hosting an online lobby with the mod enabled.");
             return;
         }
-        Plugin.Core.toggleShuffle();
+        Plugin.Core.toggleShuffle().Forget("Toggle shuffle");
     }
 }

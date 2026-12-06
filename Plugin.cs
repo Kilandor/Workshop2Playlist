@@ -103,19 +103,19 @@ public class Plugin : BaseUnityPlugin
                 switch (payloadAction)
                 {
                     case "addWorkshopItem":
-                        Core.addWorkshopItem(payloadValue, payloadUser, payloadRewardId, payloadRedemptionId);
+                        Core.addWorkshopItem(payloadValue, payloadUser, payloadRewardId, payloadRedemptionId).Forget("Add workshop item");
                         break;
                     case "queueNext":
                         Core.nextRequestQueue();
                         break;
                     case "queueSkipNext":
-                        Core.skipNextRequestQueue();
+                        Core.skipNextRequestQueue().Forget("Skip next request");
                         break;
                     case "queueReset":
                         Core.resetRequestQueue();
                         break;
                     case "toggleShuffle":
-                        Core.toggleShuffle();
+                        Core.toggleShuffle().Forget("Toggle shuffle");
                         break;
                     default:
                         Utilities.Log($"Unknown or missing action '{payloadAction}' in StreamerBot message.", Utilities.LogLevel.Warning);
