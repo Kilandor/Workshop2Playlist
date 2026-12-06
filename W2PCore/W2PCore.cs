@@ -29,9 +29,44 @@ public class W2PCore
     public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "")
     {
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
-        Uri uri = new Uri(workshopUrl);
-        var query = HttpUtility.ParseQueryString(uri.Query);
-        
+        string requestWorkshopId = null;
+        if (Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
+            requestWorkshopId = HttpUtility.ParseQueryString(uri.Query)["id"];
+
+        // Build payload for Streamer.bot
+        var argsObj = new JObject
+        {
+            ["user"] = user,
+            ["rewardId"] = rewardId,
+            ["redemptionId"] = redemptionId,
+            ["workshopId"] = requestWorkshopId
+        };
+
+        var redemptionPayload = new JObject
+        {
+            ["request"] = "DoAction",
+            ["action"] = new JObject { ["name"] = "W2PHandleRedmptionStatus" },
+            ["args"] = argsObj
+        };
+
+        // Tell Streamer.bot the redemption failed so it can be refunded.
+        void sendRedemptionFailure()
+        {
+            if (user != "" && rewardId != "" && redemptionId != "")
+            {
+                argsObj["status"] = false;
+                ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
+            }
+        }
+
+        if (uri == null)
+        {
+            Utilities.Log("Invalid workshop URL: "+workshopUrl, Utilities.LogLevel.Error);
+            Utilities.sendMessenger("Invalid workshop URL.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            sendRedemptionFailure();
+            return false;
+        }
+
         using HttpClient client = new HttpClient();
         client.Timeout = TimeSpan.FromSeconds(60);
         try
@@ -46,23 +81,7 @@ public class W2PCore
 
             // Extract Steam status
             string status = data["status"]?.ToString();
-            
-            // Build payload for Streamer.bot
-            var argsObj = new JObject
-            {
-                ["user"] = user,
-                ["rewardId"] = rewardId,
-                ["redemptionId"] = redemptionId,
-                ["workshopId"] = query["id"]
-            };
 
-            var redemptionPayload = new JObject
-            {
-                ["request"] = "DoAction",
-                ["action"] = new JObject { ["name"] = "W2PHandleRedmptionStatus" },
-                ["args"] = argsObj
-            };
-            
             if (status == "success")
             {
                 JArray levels = (JArray?)data["levels"];
@@ -155,24 +174,21 @@ public class W2PCore
                 Utilities.sendMessenger("Error adding playlist item, please check the log.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             }
             
-            if (user != "" && rewardId != "" && redemptionId != "")
-            {
-                argsObj["status"] = false;
-                ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
-            }
-
+            sendRedemptionFailure();
             return false;
         }
         catch (HttpRequestException e)
         {
             Utilities.Log("Request error: "+e.Message+"\n URL: "+workshopUrl, Utilities.LogLevel.Error);
             Utilities.sendMessenger("Error adding playlist item, please check the log.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            sendRedemptionFailure();
             return false;
         }
         catch (Exception e)
         {
             Utilities.Log("Unexpected error: "+e.Message+"\n URL: "+workshopUrl, Utilities.LogLevel.Error);
             Utilities.sendMessenger("Error adding playlist item, please check the log.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            sendRedemptionFailure();
             return false;
         }
     }
