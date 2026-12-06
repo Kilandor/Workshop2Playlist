@@ -88,7 +88,7 @@ public class Plugin : BaseUnityPlugin
             Utilities.Log($"Payload: {parsed}", Utilities.LogLevel.Debug);
 
             string payloadType   = parsed["type"]?.ToString();
-            string payloadAction = parsed["action"].ToString();
+            string payloadAction = parsed["action"]?.ToString();
             string payloadValue  = parsed["value"]?.ToString();
             
             // Extract user-related fields for error handling
@@ -117,12 +117,15 @@ public class Plugin : BaseUnityPlugin
                     case "toggleShuffle":
                         Core.toggleShuffle();
                         break;
+                    default:
+                        Utilities.Log($"Unknown or missing action '{payloadAction}' in StreamerBot message.", Utilities.LogLevel.Warning);
+                        break;
                 }
             }
         }
         catch (Exception ex)
         {
-            Utilities.Log($"Failed to parse JSON: {ex.Message}", Utilities.LogLevel.Error);
+            Utilities.Log($"Failed to handle StreamerBot message: {ex}", Utilities.LogLevel.Error);
         }
     }
     
