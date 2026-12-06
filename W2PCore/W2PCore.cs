@@ -232,7 +232,7 @@ public class W2PCore
         //find the index of the level in the queue ( if it exists)
         var request = requestQueue.FindIndex(r => r.uid == LevelApi.CurrentLevel.UID);
         
-        if (request != null)
+        if (request >= 0)
         {
             Utilities.Log(requestQueue[request].name+" played removed from queue.", Utilities.LogLevel.Info);
             requestQueue.RemoveAt(request);
