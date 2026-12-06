@@ -269,26 +269,44 @@ public class W2PCore
             return;
         
         skipNextCooldown = true;
-        
-        RequestQueue request = requestQueue.First();
-        var levelIndex = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(r => r.UID == request.uid);
-        ZeepkistNetwork.CurrentLobby.Playlist.RemoveAt(levelIndex);
-        int playlistCount = ZeepkistNetwork.CurrentLobby.Playlist.Count;
-        
-        if (levelIndex < ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex)
-            --ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex;
-        if (levelIndex == ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex)
-            ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex = 0;
-        if (ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex >= playlistCount)
-            ZeepkistNetwork.CurrentLobby.CurrentPlaylistIndex = 0;
+        try
+        {
+            RequestQueue request = requestQueue.First();
+            var lobby = ZeepkistNetwork.CurrentLobby;
+            var levelIndex = lobby.Playlist.FindIndex(r => r.UID == request.uid);
 
-        asyncUpdateServerPlaylist();
-        
-        requestQueue.RemoveAt(0);
-        updateRequestQueueCount();
-        
-        await Task.Delay(2000);
-        skipNextCooldown = false;
+            // The level may already have been removed from the playlist by hand;
+            // in that case only drop it from the request queue.
+            if (levelIndex >= 0)
+            {
+                lobby.Playlist.RemoveAt(levelIndex);
+                int playlistCount = lobby.Playlist.Count;
+
+                if (levelIndex < lobby.CurrentPlaylistIndex)
+                    --lobby.CurrentPlaylistIndex;
+                if (levelIndex == lobby.CurrentPlaylistIndex)
+                    lobby.CurrentPlaylistIndex = 0;
+                if (lobby.CurrentPlaylistIndex >= playlistCount)
+                    lobby.CurrentPlaylistIndex = 0;
+
+                // Keep the queued-next pointer on the same level after the removal.
+                if (levelIndex < lobby.NextPlaylistIndex)
+                    --lobby.NextPlaylistIndex;
+                if (lobby.NextPlaylistIndex >= playlistCount)
+                    lobby.NextPlaylistIndex = 0;
+
+                asyncUpdateServerPlaylist();
+            }
+
+            requestQueue.RemoveAt(0);
+            updateRequestQueueCount();
+
+            await Task.Delay(2000);
+        }
+        finally
+        {
+            skipNextCooldown = false;
+        }
     }
     
     private bool toggleShuffleCooldown;
