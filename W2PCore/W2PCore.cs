@@ -184,6 +184,26 @@ public class W2PCore
                             levels.RemoveAt(index);
                         }
                     }
+
+                    if (Plugin.Instance.preDownloadEnabled.Value)
+                    {
+                        // Download each workshop item (one per pack) before its levels go into
+                        // the playlist, so the game never has to download it on demand.
+                        var levelsByItem = levels.OfType<JObject>()
+                            .GroupBy(l => l["WorkshopID"]?.ToObject<ulong>() ?? 0)
+                            .Where(g => g.Key != 0);
+                        foreach (var group in levelsByItem)
+                        {
+                            var uids = group.Select(l => l["UID"]?.ToString() ?? "").Where(u => u != "").ToList();
+                            if (!await WorkshopPreDownload.EnsureReady(group.Key, uids))
+                            {
+                                Utilities.sendMessenger("Couldn't download the requested track, no tracks added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                                sendRedemptionFailure();
+                                return false;
+                            }
+                        }
+                    }
+
                     foreach (JObject level in levels)
                     {
                         string uid = level["UID"]?.ToString() ?? "";

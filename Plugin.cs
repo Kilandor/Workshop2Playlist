@@ -25,6 +25,7 @@ public class Plugin : BaseUnityPlugin
     
     public ConfigEntry<float> messengerDuration;
     public ConfigEntry<int> maxPackLimit;
+    public ConfigEntry<bool> preDownloadEnabled;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
     
@@ -65,6 +66,9 @@ public class Plugin : BaseUnityPlugin
         maxPackLimit = Config.Bind("1. General", "Maximum pack import", 5,
             new ConfigDescription("The maximum number of tracks from a pack to import, will picked randomly.",
                 new AcceptableValueRange<int>(1, 100)));
+        preDownloadEnabled = Config.Bind("1. General", "Pre-download workshop items", true,
+            "Download a requested workshop item (subscribing if the game's auto-subscribe setting is on) before adding its levels to the playlist. " +
+            "Avoids errors when an item is downloaded on demand as its level comes up. Disable to add levels immediately and let the game download them.");
         
         keyQueueNext = Config.Bind("2. Keys", "queueNext", KeyCode.Keypad5, "Key to press to queue the next request track.");
         
