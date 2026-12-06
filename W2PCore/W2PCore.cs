@@ -290,12 +290,137 @@ public class W2PCore
 
         if (ZeepkistNetwork.CurrentLobby.NextPlaylistIndex == levelIndex)
         {
+            startAutoQueue();
             Utilities.sendMessenger("Next requested track is already queued.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             return;
         }
 
+        startAutoQueue();
         MultiplayerApi.SetNextLevelIndex(levelIndex);
         Utilities.sendMessenger($"Requested track {request.name} queued next.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+    }
+
+    // ---- Auto-queue: after one "next", keep queuing requests until the queue is empty ----
+
+    private bool autoQueueActive;
+    // The playlist track to resume at once requests are done (shuffle off), by UID with the index as fallback.
+    private string resumeUid;
+    private int resumeIndex = -1;
+    // The game picks its own next level when a round starts, which can overwrite ours,
+    // so for a short while after setting it W2P re-applies it if it changed.
+    private string pendingNextUid;
+    private float pendingNextUntil;
+    private const float PendingNextSeconds = 20f;
+
+    // Turns auto-queue on (if enabled) and remembers where the normal playlist was going next.
+    // Must be called before the next index is changed to the request.
+    private void startAutoQueue()
+    {
+        if (autoQueueActive || !Plugin.Instance.autoQueueEnabled.Value)
+            return;
+
+        autoQueueActive = true;
+        resumeUid = null;
+        resumeIndex = -1;
+
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        if (lobby.PlaylistRandom || lobby.Playlist.Count == 0)
+            return;
+
+        // Prefer the level the game had queued next; if that is itself a request,
+        // use the level after the current one.
+        int candidate = lobby.NextPlaylistIndex;
+        if (!isNonRequestIndex(candidate))
+            candidate = (lobby.CurrentPlaylistIndex + 1) % lobby.Playlist.Count;
+        if (isNonRequestIndex(candidate))
+        {
+            resumeIndex = candidate;
+            resumeUid = lobby.Playlist[candidate].UID;
+            Utilities.Log($"Auto-queue started; will resume at {lobby.Playlist[candidate].Name} (index {candidate}).", Utilities.LogLevel.Info);
+        }
+    }
+
+    private bool isNonRequestIndex(int index)
+    {
+        var playlist = ZeepkistNetwork.CurrentLobby.Playlist;
+        return index >= 0 && index < playlist.Count && requestQueue.All(r => r.uid != playlist[index].UID);
+    }
+
+    // Queues the first request as next; drops requests no longer in the playlist.
+    private void autoQueueNext()
+    {
+        while (requestQueue.Count > 0)
+        {
+            RequestQueue request = requestQueue.First();
+            int levelIndex = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(r => r.UID == request.uid);
+            if (levelIndex >= 0)
+            {
+                setNextLevel(levelIndex);
+                Utilities.sendMessenger($"Auto-queued requested track {request.name} next.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+                return;
+            }
+            Utilities.Log($"Auto-queue: {request.name} is no longer in the playlist, dropping it.", Utilities.LogLevel.Warning);
+            requestQueue.RemoveAt(0);
+            updateRequestQueueCount();
+        }
+        finishAutoQueue();
+    }
+
+    // Requests are done: turn auto-queue off and, with shuffle off, resume the normal playlist.
+    private void finishAutoQueue()
+    {
+        if (!autoQueueActive)
+            return;
+        autoQueueActive = false;
+
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int index = -1;
+        if (!lobby.PlaylistRandom && lobby.Playlist.Count > 0)
+        {
+            index = resumeUid != null ? lobby.Playlist.FindIndex(l => l.UID == resumeUid) : -1;
+            if (index < 0 && resumeIndex >= 0)
+                index = Math.Min(resumeIndex, lobby.Playlist.Count - 1);
+        }
+        resumeUid = null;
+        resumeIndex = -1;
+
+        if (index < 0)
+        {
+            Utilities.sendMessenger("Requested tracks done.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+            return;
+        }
+        setNextLevel(index);
+        Utilities.sendMessenger($"Requested tracks done, resuming at {lobby.Playlist[index].Name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+    }
+
+    private void setNextLevel(int index)
+    {
+        MultiplayerApi.SetNextLevelIndex(index);
+        pendingNextUid = ZeepkistNetwork.CurrentLobby.Playlist[index].UID;
+        pendingNextUntil = UnityEngine.Time.unscaledTime + PendingNextSeconds;
+    }
+
+    // Called from Plugin.Update: re-applies the next level W2P set if the game's own pick replaced it.
+    internal void processPendingNext()
+    {
+        if (pendingNextUid == null)
+            return;
+        if (UnityEngine.Time.unscaledTime > pendingNextUntil || !Utilities.CanControlPlaylist())
+        {
+            pendingNextUid = null;
+            return;
+        }
+        int index = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == pendingNextUid);
+        if (index < 0)
+        {
+            pendingNextUid = null;
+            return;
+        }
+        if (ZeepkistNetwork.CurrentLobby.NextPlaylistIndex != index)
+        {
+            Utilities.Log($"Next level was changed to index {ZeepkistNetwork.CurrentLobby.NextPlaylistIndex}; re-applying {index}.", Utilities.LogLevel.Info);
+            MultiplayerApi.SetNextLevelIndex(index);
+        }
     }
     
     public static async Task asyncUpdateServerPlaylist()
@@ -318,18 +443,25 @@ public class W2PCore
 
     public void levelLoaded()
     {
-        if(requestQueue.Count == 0 || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
+        // Whatever W2P set as next has now started (or been replaced); stop re-applying it.
+        pendingNextUid = null;
+
+        if((requestQueue.Count == 0 && !autoQueueActive) || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
-        
+
         //find the index of the level in the queue ( if it exists)
         var request = requestQueue.FindIndex(r => r.uid == LevelApi.CurrentLevel.UID);
-        
+
         if (request >= 0)
         {
             Utilities.Log(requestQueue[request].name+" played removed from queue.", Utilities.LogLevel.Info);
             requestQueue.RemoveAt(request);
             updateRequestQueueCount();
         }
+
+        // Keep the chain going: queue the next request, or resume the playlist when done.
+        if (autoQueueActive)
+            autoQueueNext();
     }
 
     public void updateRequestQueueCount()
@@ -352,6 +484,7 @@ public class W2PCore
     {
         requestQueue.Clear();
         updateRequestQueueCount();
+        finishAutoQueue();
     }
     
     private bool skipNextCooldown;
@@ -392,6 +525,10 @@ public class W2PCore
 
             requestQueue.RemoveAt(0);
             updateRequestQueueCount();
+
+            // The skipped request was the one queued next; move the chain on.
+            if (autoQueueActive)
+                autoQueueNext();
 
             await Task.Delay(2000);
         }

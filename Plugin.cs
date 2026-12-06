@@ -26,6 +26,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<float> messengerDuration;
     public ConfigEntry<int> maxPackLimit;
     public ConfigEntry<bool> preDownloadEnabled;
+    public ConfigEntry<bool> autoQueueEnabled;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
     
@@ -69,6 +70,9 @@ public class Plugin : BaseUnityPlugin
         preDownloadEnabled = Config.Bind("1. General", "Pre-download workshop items", true,
             "Download a requested workshop item (subscribing if the game's auto-subscribe setting is on) before adding its levels to the playlist. " +
             "Avoids errors when an item is downloaded on demand as its level comes up. Disable to add levels immediately and let the game download them.");
+        autoQueueEnabled = Config.Bind("1. General", "Auto-queue requests", true,
+            "After pressing queue next once, keep queuing the next request each time a level starts until the request queue is empty. " +
+            "With shuffle off, the playlist then resumes at the track that was coming up before. Disable to queue one request per press.");
         
         keyQueueNext = Config.Bind("2. Keys", "queueNext", KeyCode.Keypad5, "Key to press to queue the next request track.");
         
@@ -140,6 +144,7 @@ public class Plugin : BaseUnityPlugin
     {
         MainThread.Drain();
         Utilities.ProcessMessengerQueue();
+        Core.processPendingNext();
 
         if (Input.GetKeyDown(keyQueueNext.Value) && Utilities.CanControlPlaylist())
         {

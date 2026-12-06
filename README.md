@@ -16,6 +16,8 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Prevent duplicate tracks
 - Requests are processed one at a time in the order they were redeemed; failed or duplicate redemptions are reported back to Streamer.bot so they can be refunded
 - Queue the next requested track with a button in-game, Stream Deck, or streamer.bot action.
+- Auto-queue (on by default): after queuing next once, each following request is queued automatically until the queue is empty; with shuffle off the playlist then resumes at the track that was coming up before.
+- Pre-download (on by default): requested workshop items are downloaded before being added to the playlist.
 
 ## Updating to a new version
 If upgrading from 1.1.0 or earlier, you will need to follow steps **4-7**
