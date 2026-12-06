@@ -25,6 +25,8 @@ public class RequestQueue
 public class W2PCore
 {
     List<RequestQueue> requestQueue = new List<RequestQueue>();
+    // Every UID added as a request, played or not, so resuming never lands on a request.
+    private readonly HashSet<string> requestedUids = new HashSet<string>();
     private static readonly SemaphoreSlim updatePlaylistQueue = new SemaphoreSlim(1, 1);
     // One shared client; creating one per request can exhaust sockets.
     private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
@@ -215,6 +217,7 @@ public class W2PCore
                         PlaylistItem playlistItem = new PlaylistItem(uid, workshopId, name, author);
                         MultiplayerApi.AddLevelToPlaylist(playlistItem, false);
                         requestQueue.Add(new(name, uid));
+                        requestedUids.Add(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
                         lastAuthor = author;
@@ -326,12 +329,15 @@ public class W2PCore
         if (lobby.PlaylistRandom || lobby.Playlist.Count == 0)
             return;
 
-        // Prefer the level the game had queued next; if that is itself a request,
-        // use the level after the current one.
-        int candidate = lobby.NextPlaylistIndex;
-        if (!isNonRequestIndex(candidate))
-            candidate = (lobby.CurrentPlaylistIndex + 1) % lobby.Playlist.Count;
-        if (isNonRequestIndex(candidate))
+        // Prefer the level the game had queued next; walk forward past any request
+        // (waiting or already played) and the current level.
+        int count = lobby.Playlist.Count;
+        int candidate = lobby.NextPlaylistIndex >= 0 && lobby.NextPlaylistIndex < count
+            ? lobby.NextPlaylistIndex
+            : (lobby.CurrentPlaylistIndex + 1) % count;
+        for (int i = 0; i < count && (candidate == lobby.CurrentPlaylistIndex || !isNonRequestIndex(candidate)); i++)
+            candidate = (candidate + 1) % count;
+        if (candidate != lobby.CurrentPlaylistIndex && isNonRequestIndex(candidate))
         {
             resumeIndex = candidate;
             resumeUid = lobby.Playlist[candidate].UID;
@@ -342,7 +348,8 @@ public class W2PCore
     private bool isNonRequestIndex(int index)
     {
         var playlist = ZeepkistNetwork.CurrentLobby.Playlist;
-        return index >= 0 && index < playlist.Count && requestQueue.All(r => r.uid != playlist[index].UID);
+        return index >= 0 && index < playlist.Count && !requestedUids.Contains(playlist[index].UID)
+            && requestQueue.All(r => r.uid != playlist[index].UID);
     }
 
     // Queues the first request as next; drops requests no longer in the playlist.
@@ -506,6 +513,7 @@ public class W2PCore
     public void resetRequestQueue()
     {
         requestQueue.Clear();
+        requestedUids.Clear();
         updateRequestQueueCount();
         finishAutoQueue();
     }
