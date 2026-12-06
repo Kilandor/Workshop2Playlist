@@ -40,20 +40,21 @@ public partial class Utilities
         public string Message;
         public float Duration;
         public LogLevel Type;
-        public int GapMs;
     }
 
     // Messages waiting to be shown. Drained only on the main thread by ProcessMessengerQueue,
     // because the game's messenger touches Unity UI and breaks (blank bubble) off the main thread.
     private static readonly Queue<QueuedMessage> messengerQueue = new Queue<QueuedMessage>();
     private static readonly object messengerLock = new object();
+    // Pause after a message before showing the next one, so the previous bubble is gone.
+    private const float MessageGapSeconds = 0.1f;
     private static float nextMessageTime;
     // Text of the most recent message: the last one waiting, or the one on screen if none are waiting.
     // Null once the on-screen message has finished.
     private static string latestMessageText;
 
     //handle working with On screen Messsages; safe to call from any thread
-    public static void sendMessenger(string message, float duration, LogLevel type, int gapMs = 100)
+    public static void sendMessenger(string message, float duration, LogLevel type)
     {
         lock (messengerLock)
         {
@@ -62,7 +63,7 @@ public partial class Utilities
             if (message == latestMessageText)
                 return;
 
-            messengerQueue.Enqueue(new QueuedMessage { Message = message, Duration = duration, Type = type, GapMs = gapMs });
+            messengerQueue.Enqueue(new QueuedMessage { Message = message, Duration = duration, Type = type });
             latestMessageText = message;
         }
     }
@@ -93,6 +94,6 @@ public partial class Utilities
             messenger.LogError(next.Message, next.Duration);
 
         //wait duration of the message + gap to ensure it is gone
-        nextMessageTime = Time.unscaledTime + next.Duration + next.GapMs / 1000f;
+        nextMessageTime = Time.unscaledTime + next.Duration + MessageGapSeconds;
     }
 }
