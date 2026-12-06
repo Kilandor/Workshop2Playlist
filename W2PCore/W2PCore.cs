@@ -73,8 +73,16 @@ public class W2PCore
         {
             // Fetch the API response
             HttpResponseMessage response = await client.GetAsync(apiUrlBase+Uri.EscapeDataString(workshopUrl));
-            //response.EnsureSuccessStatusCode();
             string responseBody = await response.Content.ReadAsStringAsync();
+            // Non-2xx without a JSON body (proxy error page, outage) gets a clear
+            // message; a JSON error body still falls through to the normal handling.
+            if (!response.IsSuccessStatusCode && !responseBody.TrimStart().StartsWith("{"))
+            {
+                Utilities.Log($"Server returned HTTP {(int)response.StatusCode}\n URL: {workshopUrl}\n Body: {responseBody}", Utilities.LogLevel.Error);
+                Utilities.sendMessenger("Workshop2Playlist server error, please try again later.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                sendRedemptionFailure();
+                return false;
+            }
 
             // Parse JSON
             JObject data = JObject.Parse(responseBody);
@@ -166,7 +174,7 @@ public class W2PCore
             else if (status == "error")
             {
                 Utilities.Log("Server responded error: "+data["message"]+"\n URL: "+workshopUrl, Utilities.LogLevel.Error);
-                Utilities.sendMessenger(data["message"].ToString(), Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                Utilities.sendMessenger(data["message"]?.ToString() ?? "Server returned an error.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             }
             else
             {
