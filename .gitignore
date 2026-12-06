@@ -367,5 +367,5 @@ logo.png
 
 logo.pxz
 
-# Doxygen generated output
-Doxygen/
+# Local backend test files
+Backend/
