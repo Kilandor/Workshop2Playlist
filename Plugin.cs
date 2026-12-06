@@ -2,7 +2,6 @@
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using HarmonyLib;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using Workshop2Playlist.Commands;
@@ -17,7 +16,6 @@ namespace Workshop2Playlist;
 [BepInDependency("ZtreamerBot")]
 public class Plugin : BaseUnityPlugin
 {
-    private Harmony harmony;
     public static Plugin Instance;
     public static W2PCore Core;
     public static ManualLogSource baseLogger;
@@ -33,9 +31,6 @@ public class Plugin : BaseUnityPlugin
 
     private void Awake()
     {
-        harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
-        harmony.PatchAll();
-        
         Instance = this;
         Core = new W2PCore();
         baseLogger = Logger;
@@ -59,8 +54,8 @@ public class Plugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
-        harmony?.UnpatchSelf();
-        harmony = null;
+        RacingApi.LevelLoaded -= Core.levelLoaded;
+        ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
     }
     
     private void ConfigSetup()
