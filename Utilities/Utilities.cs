@@ -1,14 +1,13 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 using ZeepkistClient;
+using UnityEngine;
 using ZeepSDK.Messaging;
 
 namespace Workshop2Playlist;
 public partial class Utilities
 {
     public static ITaggedMessenger messenger = MessengerApi.CreateTaggedMessenger("W2P");
-    private static readonly SemaphoreSlim messengerQueue = new SemaphoreSlim(1, 1);
     
     //Check to see if we are the host
     public static bool IsOnlineHost()
@@ -37,25 +36,39 @@ public partial class Utilities
         };
     }
     
-    //handle working with On screen Messsages
-    public static async Task sendMessenger(string message, float duration, LogLevel type, int gapMs = 100)
+    private class QueuedMessage
     {
-        // Ensure only one call runs at a time
-        await messengerQueue.WaitAsync();
-        try
-        {
-            if (type == LogLevel.Info)
-                messenger.LogSuccess(message, duration);
-            else if (type == LogLevel.Warning)
-                messenger.LogWarning(message, duration);
-            else if (type == LogLevel.Error || type == LogLevel.Debug)
-                messenger.LogError(message, duration);
-            //wait duration of the message + gap to ensure it is gone
-            await Task.Delay((int)(duration * 1000) + gapMs);
-        }
-        finally
-        {
-            messengerQueue.Release();
-        }
+        public string Message;
+        public float Duration;
+        public LogLevel Type;
+        public int GapMs;
+    }
+
+    // Messages waiting to be shown. Drained only on the main thread by ProcessMessengerQueue,
+    // because the game's messenger touches Unity UI and breaks (blank bubble) off the main thread.
+    private static readonly ConcurrentQueue<QueuedMessage> messengerQueue = new ConcurrentQueue<QueuedMessage>();
+    private static float nextMessageTime;
+
+    //handle working with On screen Messsages; safe to call from any thread
+    public static void sendMessenger(string message, float duration, LogLevel type, int gapMs = 100)
+    {
+        messengerQueue.Enqueue(new QueuedMessage { Message = message, Duration = duration, Type = type, GapMs = gapMs });
+    }
+
+    // Called from Plugin.Update (main thread): shows the next message once the previous one is gone.
+    internal static void ProcessMessengerQueue()
+    {
+        if (Time.unscaledTime < nextMessageTime || !messengerQueue.TryDequeue(out QueuedMessage next))
+            return;
+
+        if (next.Type == LogLevel.Info)
+            messenger.LogSuccess(next.Message, next.Duration);
+        else if (next.Type == LogLevel.Warning)
+            messenger.LogWarning(next.Message, next.Duration);
+        else if (next.Type == LogLevel.Error || next.Type == LogLevel.Debug)
+            messenger.LogError(next.Message, next.Duration);
+
+        //wait duration of the message + gap to ensure it is gone
+        nextMessageTime = Time.unscaledTime + next.Duration + next.GapMs / 1000f;
     }
 }

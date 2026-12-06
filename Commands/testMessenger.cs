@@ -29,8 +29,7 @@ internal class TestMessenger : ILocalChatCommand
 
         for (int i = 1; i <= BurstCount; i++)
         {
-            Utilities.sendMessenger($"Test {i}/{BurstCount} (gap {gapMs}ms)", duration, Utilities.LogLevel.Info, gapMs)
-                .Forget("Messenger test");
+            Utilities.sendMessenger($"Test {i}/{BurstCount} (gap {gapMs}ms)", duration, Utilities.LogLevel.Info, gapMs);
         }
     }
 }

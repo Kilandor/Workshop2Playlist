@@ -136,6 +136,7 @@ public class Plugin : BaseUnityPlugin
     private void Update()
     {
         MainThread.Drain();
+        Utilities.ProcessMessengerQueue();
 
         if (Input.GetKeyDown(keyQueueNext.Value) && Utilities.CanControlPlaylist())
         {
