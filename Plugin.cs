@@ -68,7 +68,8 @@ public class Plugin : BaseUnityPlugin
         modEnabled = Config.Bind("1. General", "Plugin Enabled", true, "Is the plugin currently enabled?");
         messengerDuration = Config.Bind("1. General", "Messenger duration", 5f, "How long the message shows up for.");
         maxPackLimit = Config.Bind("1. General", "Maximum pack import", 5,
-            "The maximum number of tracks from a pack to import, will picked randomly.");
+            new ConfigDescription("The maximum number of tracks from a pack to import, will picked randomly.",
+                new AcceptableValueRange<int>(1, 100)));
         
         keyQueueNext = Config.Bind("2. Keys", "queueNext", KeyCode.Keypad5, "Key to press to queue the next reqeust track.");
         
