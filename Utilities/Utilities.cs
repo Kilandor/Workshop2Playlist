@@ -51,7 +51,7 @@ public partial class Utilities
             else if (type == LogLevel.Error || type == LogLevel.Debug)
                 messenger.LogError(message, duration);
             //wait duration of the message + 100ms to ensure it is gone
-            await Task.Delay(((int)duration * (1000)+100)); 
+            await Task.Delay((int)(duration * 1000) + 100);
         }
         finally
         {
