@@ -73,7 +73,13 @@ public class Plugin : BaseUnityPlugin
         
     }
     
+    // Raised on ZtreamerBot's UDP listener thread; hand off to the main thread.
     public static void OnStreamerbotUDPEvent(string json)
+    {
+        MainThread.Run(() => HandleStreamerbotMessage(json));
+    }
+
+    private static void HandleStreamerbotMessage(string json)
     {
         if (!Utilities.CanControlPlaylist())
             return;
@@ -129,6 +135,8 @@ public class Plugin : BaseUnityPlugin
     
     private void Update()
     {
+        MainThread.Drain();
+
         if (Input.GetKeyDown(keyQueueNext.Value) && Utilities.CanControlPlaylist())
         {
             Core.nextRequestQueue();
