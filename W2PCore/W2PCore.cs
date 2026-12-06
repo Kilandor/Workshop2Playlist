@@ -291,12 +291,13 @@ public class W2PCore
         if (ZeepkistNetwork.CurrentLobby.NextPlaylistIndex == levelIndex)
         {
             startAutoQueue();
+            desiredNextUid = request.uid;
             Utilities.sendMessenger("Next requested track is already queued.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             return;
         }
 
         startAutoQueue();
-        MultiplayerApi.SetNextLevelIndex(levelIndex);
+        setNextLevel(levelIndex);
         Utilities.sendMessenger($"Requested track {request.name} queued next.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
     }
 
@@ -306,11 +307,9 @@ public class W2PCore
     // The playlist track to resume at once requests are done (shuffle off), by UID with the index as fallback.
     private string resumeUid;
     private int resumeIndex = -1;
-    // The game picks its own next level when a round starts, which can overwrite ours,
-    // so for a short while after setting it W2P re-applies it if it changed.
-    private string pendingNextUid;
-    private float pendingNextUntil;
-    private const float PendingNextSeconds = 20f;
+    // The level W2P wants played next. At the end of a round the game picks its own next level
+    // (current + 1, or random); SelectNextLevelPatch swaps this one in before it is sent.
+    private string desiredNextUid;
 
     // Turns auto-queue on (if enabled) and remembers where the normal playlist was going next.
     // Must be called before the next index is changed to the request.
@@ -396,31 +395,16 @@ public class W2PCore
     private void setNextLevel(int index)
     {
         MultiplayerApi.SetNextLevelIndex(index);
-        pendingNextUid = ZeepkistNetwork.CurrentLobby.Playlist[index].UID;
-        pendingNextUntil = UnityEngine.Time.unscaledTime + PendingNextSeconds;
+        desiredNextUid = ZeepkistNetwork.CurrentLobby.Playlist[index].UID;
     }
 
-    // Called from Plugin.Update: re-applies the next level W2P set if the game's own pick replaced it.
-    internal void processPendingNext()
+    // Used by SelectNextLevelPatch: the playlist index W2P wants next, or null to keep the game's pick.
+    internal int? getDesiredNextIndex()
     {
-        if (pendingNextUid == null)
-            return;
-        if (UnityEngine.Time.unscaledTime > pendingNextUntil || !Utilities.CanControlPlaylist())
-        {
-            pendingNextUid = null;
-            return;
-        }
-        int index = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == pendingNextUid);
-        if (index < 0)
-        {
-            pendingNextUid = null;
-            return;
-        }
-        if (ZeepkistNetwork.CurrentLobby.NextPlaylistIndex != index)
-        {
-            Utilities.Log($"Next level was changed to index {ZeepkistNetwork.CurrentLobby.NextPlaylistIndex}; re-applying {index}.", Utilities.LogLevel.Info);
-            MultiplayerApi.SetNextLevelIndex(index);
-        }
+        if (desiredNextUid == null || !Utilities.CanControlPlaylist())
+            return null;
+        int index = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
+        return index >= 0 ? index : (int?)null;
     }
     
     public static async Task asyncUpdateServerPlaylist()
@@ -443,8 +427,8 @@ public class W2PCore
 
     public void levelLoaded()
     {
-        // Whatever W2P set as next has now started (or been replaced); stop re-applying it.
-        pendingNextUid = null;
+        // A new level started, so the level W2P wanted next has been used (or replaced).
+        desiredNextUid = null;
 
         if((requestQueue.Count == 0 && !autoQueueActive) || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
