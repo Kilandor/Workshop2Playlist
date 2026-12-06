@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using ZeepkistClient;
 using UnityEngine;
@@ -46,20 +45,45 @@ public partial class Utilities
 
     // Messages waiting to be shown. Drained only on the main thread by ProcessMessengerQueue,
     // because the game's messenger touches Unity UI and breaks (blank bubble) off the main thread.
-    private static readonly ConcurrentQueue<QueuedMessage> messengerQueue = new ConcurrentQueue<QueuedMessage>();
+    private static readonly Queue<QueuedMessage> messengerQueue = new Queue<QueuedMessage>();
+    private static readonly object messengerLock = new object();
     private static float nextMessageTime;
+    // Text of the most recent message: the last one waiting, or the one on screen if none are waiting.
+    // Null once the on-screen message has finished.
+    private static string latestMessageText;
 
     //handle working with On screen Messsages; safe to call from any thread
     public static void sendMessenger(string message, float duration, LogLevel type, int gapMs = 100)
     {
-        messengerQueue.Enqueue(new QueuedMessage { Message = message, Duration = duration, Type = type, GapMs = gapMs });
+        lock (messengerLock)
+        {
+            // Drop back-to-back repeats (e.g. spamming queue-next) so they don't
+            // stack up and delay newer messages.
+            if (message == latestMessageText)
+                return;
+
+            messengerQueue.Enqueue(new QueuedMessage { Message = message, Duration = duration, Type = type, GapMs = gapMs });
+            latestMessageText = message;
+        }
     }
 
     // Called from Plugin.Update (main thread): shows the next message once the previous one is gone.
     internal static void ProcessMessengerQueue()
     {
-        if (Time.unscaledTime < nextMessageTime || !messengerQueue.TryDequeue(out QueuedMessage next))
+        if (Time.unscaledTime < nextMessageTime)
             return;
+
+        QueuedMessage next;
+        lock (messengerLock)
+        {
+            if (messengerQueue.Count == 0)
+            {
+                // Nothing waiting and the last message has finished, so the same text may show again.
+                latestMessageText = null;
+                return;
+            }
+            next = messengerQueue.Dequeue();
+        }
 
         if (next.Type == LogLevel.Info)
             messenger.LogSuccess(next.Message, next.Duration);
