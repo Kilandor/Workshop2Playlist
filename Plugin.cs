@@ -66,7 +66,7 @@ public class Plugin : BaseUnityPlugin
             new ConfigDescription("The maximum number of tracks from a pack to import, will picked randomly.",
                 new AcceptableValueRange<int>(1, 100)));
         
-        keyQueueNext = Config.Bind("2. Keys", "queueNext", KeyCode.Keypad5, "Key to press to queue the next reqeust track.");
+        keyQueueNext = Config.Bind("2. Keys", "queueNext", KeyCode.Keypad5, "Key to press to queue the next request track.");
         
         debugEnabled = Config.Bind("9. Dev / Debug", "Debug Logs", false, "Provides extra output in logs for troubleshooting.");
         
