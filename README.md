@@ -14,6 +14,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Integration with Zua for in game commands for submission
 - Configure the maximum number of tracks to import from packs, then they are randomly selected
 - Prevent duplicate tracks
+- Requests are processed one at a time in the order they were redeemed; failed or duplicate redemptions are reported back to Streamer.bot so they can be refunded
 - Queue the next requested track with a button in-game, Stream Deck, or streamer.bot action.
 
 ## Updating to a new version
@@ -58,7 +59,9 @@ Also without a mod such as **ChatUtils** the URL would have to be manually typed
 The ZUA function for this is **Workshop2Playlist.AddWorkshopItem(url)** this currently provides no response as the backend request has to operate asynchronous.
 
 ## Commands
-- **/w2p reset** - This command clears the reset queue, and resets the information with next queue button, also for Streamer.bot and Stream Deck. This should only need to be used if you have loaded a new playlist but had requests remaining.
+These commands (and the queue hotkey) only work while you are hosting an online lobby with the mod enabled.
+- **/w2p reset** - This command clears the request queue, and resets the information with next queue button, also for Streamer.bot and Stream Deck. This should only need to be used if you have loaded a new playlist but had requests remaining.
 - **/w2p skip**  - Skips the next request in the queue and removes it.
 - **/w2p next**  - Sets the next request in the queue to be played.
+- **/w2p shuffle** - Toggles the playlist shuffle setting.
  
