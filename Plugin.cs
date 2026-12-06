@@ -41,6 +41,7 @@ public class Plugin : BaseUnityPlugin
         ChatCommandApi.RegisterLocalChatCommand<SkipNextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<NextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<ToggleShuffle>();
+        ChatCommandApi.RegisterLocalChatCommand<TestMessenger>();
         
         RacingApi.LevelLoaded += Core.levelLoaded;
         //Register Events
