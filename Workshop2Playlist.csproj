@@ -27,10 +27,10 @@
   
   <ItemGroup>
     <PackageReference Include="BepInEx.Analyzers" Version="1.0.8" PrivateAssets="all" />
-    <PackageReference Include="BepInEx.Core" Version="5.4.21" />
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="runtime" />
     <PackageReference Include="BepInEx.PluginInfoProps" Version="2.1.0" />
-    <PackageReference Include="Zeepkist.GameLibs" Version="17.32.1912" />
-    <PackageReference Include="ZeepSDK" Version="2.2.0" />
+    <PackageReference Include="Zeepkist.GameLibs" Version="17.32.1912" ExcludeAssets="runtime" />
+    <PackageReference Include="ZeepSDK" Version="2.2.0" ExcludeAssets="runtime" />
   </ItemGroup>
   
   <ItemGroup Condition="'$(TargetFramework.TrimEnd(`0123456789`))' == 'net'">
@@ -40,6 +40,7 @@
   <ItemGroup>
     <Reference Include="ZtreamerBot">
         <HintPath>..\ZtreamerBot\bin\Release\net472\ZtreamerBot.dll</HintPath>
+        <Private>false</Private>
     </Reference>
   </ItemGroup>
 </Project>
