@@ -14,11 +14,11 @@ internal static class SelectNextLevelPatch
 {
     private static void Prefix(ref int nextIndex)
     {
-        int? desired = Plugin.Core?.getDesiredNextIndex();
+        int? desired = Plugin.Core?.getDesiredNextIndex(nextIndex);
         if (!desired.HasValue || desired.Value == nextIndex)
             return;
 
-        Utilities.Log($"Auto-queue: game picked index {nextIndex} as next, using {desired.Value} instead.", Utilities.LogLevel.Info);
+        Utilities.Log($"W2P: game picked index {nextIndex} as next, using {desired.Value} instead.", Utilities.LogLevel.Info);
         nextIndex = desired.Value;
         // The game reads this back after sending; keep it in step.
         ZeepkistNetwork.CurrentLobby.NextPlaylistIndex = desired.Value;

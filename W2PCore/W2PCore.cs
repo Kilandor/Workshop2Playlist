@@ -278,6 +278,7 @@ public class W2PCore
             return;
         }
 
+        autoQueuePaused = false;
         RequestQueue request = requestQueue.First();
         var levelIndex = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(r => r.UID == request.uid);
         if (levelIndex == -1)
@@ -313,6 +314,10 @@ public class W2PCore
     // The level W2P wants played next. At the end of a round the game picks its own next level
     // (current + 1, or random); SelectNextLevelPatch swaps this one in before it is sent.
     private string desiredNextUid;
+    // Set by "stop": until next is pressed again, waiting requests are kept from playing at every round end.
+    private bool autoQueuePaused;
+    // The host picked a waiting request by hand while paused; let it play this round.
+    private bool hostChoseNext;
 
     // Turns auto-queue on (if enabled) and remembers where the normal playlist was going next.
     // Must be called before the next index is changed to the request.
@@ -387,6 +392,37 @@ public class W2PCore
         finishAutoQueue(paused: true);
     }
 
+    private bool isWaitingRequest(int index)
+    {
+        var playlist = ZeepkistNetwork.CurrentLobby.Playlist;
+        return index >= 0 && index < playlist.Count && requestQueue.Any(r => r.uid == playlist[index].UID);
+    }
+
+    // While paused: the next level that isn't a waiting request. Shuffle off walks forward from the
+    // current level (wrapping); shuffle on picks at random. Falls back to replaying the current level.
+    private int pausedNextIndex()
+    {
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int count = lobby.Playlist.Count;
+        int current = lobby.CurrentPlaylistIndex;
+        if (lobby.PlaylistRandom)
+        {
+            var candidates = Enumerable.Range(0, count).Where(i => i != current && !isWaitingRequest(i)).ToList();
+            if (candidates.Count > 0)
+                return candidates[UnityEngine.Random.Range(0, candidates.Count)];
+        }
+        else
+        {
+            for (int step = 1; step < count; step++)
+            {
+                int i = (current + step) % count;
+                if (!isWaitingRequest(i))
+                    return i;
+            }
+        }
+        return current >= 0 && current < count ? current : -1;
+    }
+
     // Requests are done (or auto-queue was paused): turn auto-queue off and, with shuffle off,
     // resume the normal playlist.
     private void finishAutoQueue(bool paused = false)
@@ -407,14 +443,13 @@ public class W2PCore
         resumeUid = null;
         resumeIndex = -1;
 
-        // Paused with shuffle on: a request may already be queued next, so pick a random
-        // non-request level instead, keeping requests waiting.
-        if (paused && index < 0 && lobby.PlaylistRandom)
+        if (paused)
         {
-            var candidates = Enumerable.Range(0, lobby.Playlist.Count)
-                .Where(i => i != lobby.CurrentPlaylistIndex && isNonRequestIndex(i)).ToList();
-            if (candidates.Count > 0)
-                index = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+            // Stay paused until next is pressed: requests wait, enforced at every round end.
+            autoQueuePaused = true;
+            hostChoseNext = false;
+            if (index < 0 || isWaitingRequest(index))
+                index = pausedNextIndex();
         }
 
         if (index >= 0)
@@ -436,21 +471,44 @@ public class W2PCore
     // next level than W2P's, stop overriding it this round.
     internal void onHostAcceptedPlaylist()
     {
-        int? desired = getDesiredNextIndex();
-        if (desired.HasValue && desired.Value != ZeepkistNetwork.CurrentLobby.NextPlaylistIndex)
+        int desired = desiredNextUid == null ? -1 : ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
+        if (desired >= 0 && desired != ZeepkistNetwork.CurrentLobby.NextPlaylistIndex)
         {
             Utilities.Log($"Host chose next level index {ZeepkistNetwork.CurrentLobby.NextPlaylistIndex}; not overriding it this round.", Utilities.LogLevel.Info);
             desiredNextUid = null;
         }
+        if (autoQueuePaused && isWaitingRequest(ZeepkistNetwork.CurrentLobby.NextPlaylistIndex))
+        {
+            Utilities.Log("Host chose a waiting request as next; letting it play while paused.", Utilities.LogLevel.Info);
+            hostChoseNext = true;
+        }
     }
 
     // Used by SelectNextLevelPatch: the playlist index W2P wants next, or null to keep the game's pick.
-    internal int? getDesiredNextIndex()
+    internal int? getDesiredNextIndex(int gameNextIndex)
     {
-        if (desiredNextUid == null || !Utilities.CanControlPlaylist())
+        if (!Utilities.CanControlPlaylist())
             return null;
-        int index = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
-        return index >= 0 ? index : (int?)null;
+        if (desiredNextUid != null)
+        {
+            int index = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
+            if (index >= 0)
+                return index;
+        }
+        if (autoQueuePaused && !hostChoseNext)
+        {
+            if (requestQueue.Count == 0)
+            {
+                autoQueuePaused = false;
+                return null;
+            }
+            if (isWaitingRequest(gameNextIndex))
+            {
+                int index = pausedNextIndex();
+                return index >= 0 ? index : (int?)null;
+            }
+        }
+        return null;
     }
     
     public static async Task asyncUpdateServerPlaylist()
@@ -475,6 +533,7 @@ public class W2PCore
     {
         // A new level started, so the level W2P wanted next has been used (or replaced).
         desiredNextUid = null;
+        hostChoseNext = false;
 
         if((requestQueue.Count == 0 && !autoQueueActive) || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
@@ -514,6 +573,7 @@ public class W2PCore
     {
         requestQueue.Clear();
         requestedUids.Clear();
+        autoQueuePaused = false;
         updateRequestQueueCount();
         finishAutoQueue();
     }
