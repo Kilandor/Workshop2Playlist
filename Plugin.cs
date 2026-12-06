@@ -48,6 +48,7 @@ public class Plugin : BaseUnityPlugin
         ChatCommandApi.RegisterLocalChatCommand<SkipNextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<NextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<ToggleShuffle>();
+        ChatCommandApi.RegisterLocalChatCommand<StopAutoQueue>();
         
         RacingApi.LevelLoaded += Core.levelLoaded;
         //Register Events
@@ -130,6 +131,9 @@ public class Plugin : BaseUnityPlugin
                         break;
                     case "queueReset":
                         Core.resetRequestQueue();
+                        break;
+                    case "autoQueueStop":
+                        Core.stopAutoQueue();
                         break;
                     case "toggleShuffle":
                         Core.toggleShuffle().Forget("Toggle shuffle");

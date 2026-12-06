@@ -365,12 +365,29 @@ public class W2PCore
         finishAutoQueue();
     }
 
-    // Requests are done: turn auto-queue off and, with shuffle off, resume the normal playlist.
-    private void finishAutoQueue()
+    /// <summary>
+    /// Pauses auto-queue without clearing the requests (e.g. the host steps away): the normal
+    /// playlist resumes and requests wait until "next" is pressed again, which restarts the chain.
+    /// </summary>
+    public void stopAutoQueue()
+    {
+        if (!autoQueueActive)
+        {
+            Utilities.sendMessenger("Auto-queue isn't running.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+            return;
+        }
+        Utilities.Log($"Auto-queue stopped by host with {requestQueue.Count} request(s) waiting.", Utilities.LogLevel.Info);
+        finishAutoQueue(paused: true);
+    }
+
+    // Requests are done (or auto-queue was paused): turn auto-queue off and, with shuffle off,
+    // resume the normal playlist.
+    private void finishAutoQueue(bool paused = false)
     {
         if (!autoQueueActive)
             return;
         autoQueueActive = false;
+        desiredNextUid = null;
 
         var lobby = ZeepkistNetwork.CurrentLobby;
         int index = -1;
@@ -383,13 +400,24 @@ public class W2PCore
         resumeUid = null;
         resumeIndex = -1;
 
+        // Paused with shuffle on: a request may already be queued next, so pick a random
+        // non-request level instead, keeping requests waiting.
+        if (paused && index < 0 && lobby.PlaylistRandom)
+        {
+            var candidates = Enumerable.Range(0, lobby.Playlist.Count)
+                .Where(i => i != lobby.CurrentPlaylistIndex && isNonRequestIndex(i)).ToList();
+            if (candidates.Count > 0)
+                index = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+        }
+
+        string prefix = paused ? $"Auto-queue stopped, {requestQueue.Count} request(s) waiting" : "Requested tracks done";
         if (index < 0)
         {
-            Utilities.sendMessenger("Requested tracks done.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+            Utilities.sendMessenger(prefix + ".", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
             return;
         }
         setNextLevel(index);
-        Utilities.sendMessenger($"Requested tracks done, resuming at {lobby.Playlist[index].Name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        Utilities.sendMessenger($"{prefix}, resuming at {lobby.Playlist[index].Name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
     }
 
     private void setNextLevel(int index)
