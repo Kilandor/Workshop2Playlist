@@ -410,14 +410,13 @@ public class W2PCore
                 index = candidates[UnityEngine.Random.Range(0, candidates.Count)];
         }
 
-        string prefix = paused ? $"Auto-queue stopped, {requestQueue.Count} request(s) waiting" : "Requested tracks done";
-        if (index < 0)
-        {
-            Utilities.sendMessenger(prefix + ".", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
-            return;
-        }
-        setNextLevel(index);
-        Utilities.sendMessenger($"{prefix}, resuming at {lobby.Playlist[index].Name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        if (index >= 0)
+            setNextLevel(index);
+        string resume = index >= 0 ? $", resuming at {lobby.Playlist[index].Name}" : "";
+        if (paused)
+            Utilities.sendMessenger($"Auto-queue stopped, {requestQueue.Count} request(s) waiting{resume}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        else
+            Utilities.Log($"Auto-queue finished{resume}.", Utilities.LogLevel.Info);
     }
 
     private void setNextLevel(int index)
