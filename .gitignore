@@ -366,3 +366,6 @@ FodyWeavers.xsd
 logo.png
 
 logo.pxz
+
+# Doxygen generated output
+Doxygen/
