@@ -74,6 +74,9 @@ public class W2PCore
             // Fetch the API response
             HttpResponseMessage response = await httpClient.GetAsync(apiUrlBase+Uri.EscapeDataString(workshopUrl));
             string responseBody = await response.Content.ReadAsStringAsync();
+            // The await above can resume on a thread-pool thread; everything below
+            // touches the playlist and game UI, so continue on the main thread.
+            await MainThread.Switch();
             // Non-2xx without a JSON body (proxy error page, outage) gets a clear
             // message; a JSON error body still falls through to the normal handling.
             if (!response.IsSuccessStatusCode && !responseBody.TrimStart().StartsWith("{"))
@@ -236,6 +239,8 @@ public class W2PCore
     {
         // Ensure only one call runs at a time
         await updatePlaylistQueue.WaitAsync();
+        // A waiter is released on a thread-pool thread; UpdateServerPlaylist must run on the main thread.
+        await MainThread.Switch();
         try
         {
             MultiplayerApi.UpdateServerPlaylist();
