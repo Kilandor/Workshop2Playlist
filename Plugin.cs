@@ -106,7 +106,7 @@ public class Plugin : BaseUnityPlugin
                 switch (payloadAction)
                 {
                     case "addWorkshopItem":
-                        Core.addWorkshopItem(payloadValue, payloadUser, payloadRewardId, payloadRedemptionId).Forget("Add workshop item");
+                        Core.queueWorkshopItem(payloadValue, payloadUser, payloadRewardId, payloadRedemptionId);
                         break;
                     case "queueNext":
                         Core.nextRequestQueue();

@@ -28,6 +28,49 @@ public class W2PCore
     private static readonly SemaphoreSlim updatePlaylistQueue = new SemaphoreSlim(1, 1);
     // One shared client; creating one per request can exhaust sockets.
     private static readonly HttpClient httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+
+    // Workshop requests waiting to be processed, oldest first. Only touched on the main thread.
+    private readonly Queue<Func<Task>> pendingWorkshopRequests = new Queue<Func<Task>>();
+    private bool processingWorkshopRequests;
+
+    /// <summary>
+    /// Queues a workshop request. Requests are processed one at a time in the order
+    /// they arrive, so they are added to the playlist in redemption order and the
+    /// duplicate check always sees the previous request's levels. Call on the main thread.
+    /// </summary>
+    public void queueWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "")
+    {
+        pendingWorkshopRequests.Enqueue(() => addWorkshopItem(workshopUrl, user, rewardId, redemptionId));
+        if (!processingWorkshopRequests)
+            processWorkshopRequests().Forget("Process workshop requests");
+    }
+
+    private async Task processWorkshopRequests()
+    {
+        processingWorkshopRequests = true;
+        try
+        {
+            while (pendingWorkshopRequests.Count > 0)
+            {
+                Func<Task> request = pendingWorkshopRequests.Dequeue();
+                try
+                {
+                    await request();
+                }
+                catch (Exception e)
+                {
+                    Utilities.Log("Workshop request failed: "+e, Utilities.LogLevel.Error);
+                }
+                // Stay on the main thread between requests.
+                await MainThread.Switch();
+            }
+        }
+        finally
+        {
+            processingWorkshopRequests = false;
+        }
+    }
+
     public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "")
     {
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
