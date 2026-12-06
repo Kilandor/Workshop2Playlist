@@ -99,8 +99,8 @@ public class W2PCore
                             argsObj["status"] = false;
                             argsObj["reason"] = "duplicate";
                             ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
-                            return false;
                         }
+                        return false;
                     }
                     
                     if (levels.Count > Plugin.Instance.maxPackLimit.Value)
