@@ -138,7 +138,7 @@ public class W2PCore
 
             if (status == "success")
             {
-                JArray levels = (JArray?)data["levels"];
+                JArray levels = data["levels"] as JArray;
                 if (levels != null)
                 {
                     string lastAuthor = "";
