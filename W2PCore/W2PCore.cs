@@ -398,6 +398,18 @@ public class W2PCore
         desiredNextUid = ZeepkistNetwork.CurrentLobby.Playlist[index].UID;
     }
 
+    // Used by ManualNextLevelPatch: the host accepted the playlist menu. If they chose a different
+    // next level than W2P's, stop overriding it this round.
+    internal void onHostAcceptedPlaylist()
+    {
+        int? desired = getDesiredNextIndex();
+        if (desired.HasValue && desired.Value != ZeepkistNetwork.CurrentLobby.NextPlaylistIndex)
+        {
+            Utilities.Log($"Host chose next level index {ZeepkistNetwork.CurrentLobby.NextPlaylistIndex}; not overriding it this round.", Utilities.LogLevel.Info);
+            desiredNextUid = null;
+        }
+    }
+
     // Used by SelectNextLevelPatch: the playlist index W2P wants next, or null to keep the game's pick.
     internal int? getDesiredNextIndex()
     {
