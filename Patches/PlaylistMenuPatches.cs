@@ -44,9 +44,14 @@ internal static class RemoveLevelPatch
             __state = __instance.thePlaylist[index].UID;
     }
 
-    private static void Postfix(string __state)
+    private static void Postfix(PlaylistMenu __instance, string __state)
     {
-        if (__state != null)
-            Plugin.Core?.onHostRemovedLevel(__state);
+        if (__state == null)
+            return;
+        // The next level the menu chose by itself after the removal, so a later pick by the host
+        // can be told apart from it.
+        int next = __instance.nextPlayListIndex;
+        string menuNextUid = next >= 0 && next < __instance.thePlaylist.Count ? __instance.thePlaylist[next].UID : null;
+        Plugin.Core?.onHostRemovedLevel(__state, menuNextUid);
     }
 }

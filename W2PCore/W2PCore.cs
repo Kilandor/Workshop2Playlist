@@ -239,6 +239,30 @@ public class W2PCore
                                 return false;
                             }
                         }
+
+                        // The playlist may have changed during the download (e.g. a playlist load):
+                        // drop tracks that are now already in it and recheck the user's limit.
+                        var nowInPlaylist = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
+                        for (int i = levels.Count - 1; i >= 0; i--)
+                            if (nowInPlaylist.Contains(levels[i]["UID"]?.ToString() ?? ""))
+                                levels.RemoveAt(i);
+                        if (levels.Count == 0)
+                        {
+                            Utilities.sendMessenger("Track(s) already exist, no new ones added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                            argsObj["reason"] = "duplicate";
+                            sendRedemptionFailure();
+                            return false;
+                        }
+                        userSlots = remainingUserSlots(user);
+                        if (userSlots == 0)
+                        {
+                            Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+                            argsObj["reason"] = "limit";
+                            sendRedemptionFailure();
+                            return false;
+                        }
+                        if (userSlots.HasValue && !Plugin.Instance.packCountsAsOne.Value)
+                            trimLevels(levels, userSlots.Value);
                     }
 
                     int requestGroup = ++lastRequestId;
@@ -267,9 +291,9 @@ public class W2PCore
                    
                     
                     asyncUpdateServerPlaylist().Forget("Update server playlist");
-                    // Paused: a new request may now be next in playlist order; keep it waiting.
-                    // (With shuffle, W2P already lined up a non-request when the level started.)
-                    if (autoQueuePaused && !ZeepkistNetwork.CurrentLobby.PlaylistRandom)
+                    // Paused: a new request may now be next (in playlist order, or the game's
+                    // shuffle pick); keep it waiting.
+                    if (autoQueuePaused)
                         keepRequestsWaiting();
                     onRequestAdded();
                     if (user != "" && rewardId != "" && redemptionId != "")
@@ -493,7 +517,15 @@ public class W2PCore
         {
             index = resumeUid != null ? lobby.Playlist.FindIndex(l => l.UID == resumeUid) : -1;
             if (index < 0 && resumeIndex >= 0)
-                index = Math.Min(resumeIndex, lobby.Playlist.Count - 1);
+            {
+                // The saved track is gone: search forward from its old position for a track that
+                // isn't a waiting request; if there is none, leave the next level alone.
+                int count = lobby.Playlist.Count;
+                int start = Math.Min(resumeIndex, count - 1);
+                for (int i = 0; i < count && index < 0; i++)
+                    if (!isWaitingRequest((start + i) % count))
+                        index = (start + i) % count;
+            }
         }
         resumeUid = null;
         resumeIndex = -1;
@@ -528,13 +560,14 @@ public class W2PCore
     // line up one that isn't. With shuffle the game's pick isn't known yet, so pick one each round.
     private void keepRequestsWaiting()
     {
-        if (requestQueue.Count == 0)
+        // A level the host picked in the playlist menu still plays.
+        if (requestQueue.Count == 0 || hostPickedThisRound)
             return;
         var lobby = ZeepkistNetwork.CurrentLobby;
         int count = lobby.Playlist.Count;
         if (count == 0)
             return;
-        if (!lobby.PlaylistRandom && !isWaitingRequest((lobby.CurrentPlaylistIndex + 1) % count))
+        if (!lobby.PlaylistRandom && !isWaitingRequest(effectiveNextIndex()))
             return;
         int index = pausedNextIndex();
         if (index >= 0)
@@ -542,6 +575,23 @@ public class W2PCore
             Utilities.Log($"Requests paused: lining up {lobby.Playlist[index].Name} so requests keep waiting.", Utilities.LogLevel.Info);
             setNextLevel(index);
         }
+    }
+
+    // The level the server will play next as far as W2P knows: W2P's own pending pick (which may
+    // not be sent yet), else the lobby's next index, else the following level in playlist order.
+    private int effectiveNextIndex()
+    {
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int count = lobby.Playlist.Count;
+        if (desiredNextUid != null)
+        {
+            int pending = lobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
+            if (pending >= 0)
+                return pending;
+        }
+        if (lobby.NextPlaylistIndex >= 0 && lobby.NextPlaylistIndex < count)
+            return lobby.NextPlaylistIndex;
+        return (lobby.CurrentPlaylistIndex + 1) % count;
     }
 
     private bool isWaitingRequest(int index)
@@ -672,9 +722,11 @@ public class W2PCore
         Utilities.Log($"Server said playlist change was too fast; resending the playlist in {wait:0.0}s.", Utilities.LogLevel.Info);
         Task.Delay(TimeSpan.FromSeconds(wait)).ContinueWith(_ => MainThread.Run(() =>
         {
-            if (!resyncQueued || token != resyncToken || !Utilities.CanControlPlaylist())
+            if (!resyncQueued || token != resyncToken)
                 return;
             resyncQueued = false;
+            if (!Utilities.CanControlPlaylist())
+                return;
             resyncAttempts++;
             MultiplayerApi.UpdateServerPlaylist();
             markPlaylistChanged(fromResync: true);
@@ -711,20 +763,27 @@ public class W2PCore
     // next level than the one W2P lined up, the host's choice wins: W2P drops its own for this round
     // (including a change still waiting to be sent) and picks up again when the next level starts.
     private bool relineAfterAccept;
+    // The menu's own next level after that removal; if the host accepts a different one, they picked it.
+    private string relineMenuNextUid;
     // The host accepted the playlist menu with their own next level this round.
     private bool hostPickedThisRound;
 
     internal void onHostAcceptedPlaylist()
     {
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int next = lobby.NextPlaylistIndex;
         if (relineAfterAccept)
         {
             relineAfterAccept = false;
-            if (autoQueueActive)
-                autoQueueNext();
-            return;
+            string acceptedUid = next >= 0 && next < lobby.Playlist.Count ? lobby.Playlist[next].UID : null;
+            if (relineMenuNextUid == null || acceptedUid == relineMenuNextUid)
+            {
+                if (autoQueueActive)
+                    autoQueueNext();
+                return;
+            }
+            // The host picked something else after the removal: their pick wins (handled below).
         }
-        var lobby = ZeepkistNetwork.CurrentLobby;
-        int next = lobby.NextPlaylistIndex;
         if (desiredNextUid == null)
         {
             // Nothing lined up by W2P: treat the accept as the host's pick for this round.
@@ -748,8 +807,10 @@ public class W2PCore
         try
         {
             // Same spacing as next-level changes, or the server drops this one as "too fast".
-            float wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime;
-            if (wait > 0f)
+            // Recheck after each wait: another change (e.g. the host accepting the menu) may have
+            // gone out meanwhile and restarted the gap.
+            float wait;
+            while ((wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime) > 0f)
             {
                 await Task.Delay(TimeSpan.FromSeconds(wait));
                 await MainThread.Switch();
@@ -832,7 +893,7 @@ public class W2PCore
     }
 
     // The host removed a level from the playlist menu: if it was a waiting request, drop it from the queue.
-    internal void onHostRemovedLevel(string uid)
+    internal void onHostRemovedLevel(string uid, string menuNextUid)
     {
         if (!Utilities.CanControlPlaylist())
             return;
@@ -852,7 +913,10 @@ public class W2PCore
         {
             desiredNextUid = null;
             if (autoQueueActive)
+            {
                 relineAfterAccept = true;
+                relineMenuNextUid = menuNextUid;
+            }
         }
     }
 
@@ -927,8 +991,12 @@ public class W2PCore
             updateRequestQueueCount();
             Utilities.sendMessenger($"Skipped {request.name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
 
-            // The skipped request was the one queued next; move the chain on.
-            if (autoQueueActive)
+            // Only move the chain on if the skipped request was the one W2P had lined up next;
+            // otherwise the next level (e.g. one the host picked) stays as it is.
+            bool wasLinedUp = desiredNextUid == request.uid;
+            if (wasLinedUp)
+                desiredNextUid = null;
+            if (autoQueueActive && wasLinedUp)
                 autoQueueNext();
 
             await Task.Delay(2000);
