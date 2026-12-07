@@ -27,6 +27,7 @@ public class Plugin : BaseUnityPlugin
     
     public ConfigEntry<float> messengerDuration;
     public ConfigEntry<int> maxPackLimit;
+    public ConfigEntry<int> maxRequestsPerUser;
     public ConfigEntry<bool> preDownloadEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
     
@@ -75,6 +76,10 @@ public class Plugin : BaseUnityPlugin
         maxPackLimit = Config.Bind("1. General", "Maximum pack import", 5,
             new ConfigDescription("The maximum number of tracks from a pack to import, will picked randomly.",
                 new AcceptableValueRange<int>(1, 100)));
+        maxRequestsPerUser = Config.Bind("1. General", "Maximum requests per user", 0,
+            new ConfigDescription("How many requested tracks one user can have waiting in the queue at once (0 = unlimited). " +
+                "A slot frees up once the track is played, skipped or removed from the playlist.",
+                new AcceptableValueRange<int>(0, 100)));
         preDownloadEnabled = Config.Bind("1. General", "Pre-download workshop items", true,
             "Download a requested workshop item (subscribing if the game's auto-subscribe setting is on) before adding its levels to the playlist. " +
             "Avoids errors when an item is downloaded on demand as its level comes up. Disable to add levels immediately and let the game download them.");

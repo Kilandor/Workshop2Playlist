@@ -15,11 +15,14 @@ public class RequestQueue
 {
     public string name { get; set; }
     public string uid { get; set; }
+    // Who requested it ("" for requests without a user, e.g. Zua).
+    public string user { get; set; }
 
-    public RequestQueue(string trackName, string trackUID)
+    public RequestQueue(string trackName, string trackUID, string requestUser = "")
     {
         name = trackName;
         uid = trackUID;
+        user = requestUser ?? "";
     }
 }
 public class W2PCore
@@ -106,6 +109,17 @@ public class W2PCore
             }
         }
 
+        // Per-user limit: how many more tracks this user may have waiting (null = unlimited).
+        int? userSlots = remainingUserSlots(user);
+        if (userSlots == 0)
+        {
+            Utilities.Log($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}); rejected {workshopUrl}", Utilities.LogLevel.Info);
+            Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+            argsObj["reason"] = "limit";
+            sendRedemptionFailure();
+            return false;
+        }
+
         if (uri == null)
         {
             Utilities.Log("Invalid workshop URL: "+workshopUrl, Utilities.LogLevel.Error);
@@ -187,6 +201,19 @@ public class W2PCore
                         }
                     }
 
+                    // Only take as many tracks as the user has slots left (the limit may have
+                    // been reached by an earlier request while this one was waiting).
+                    userSlots = remainingUserSlots(user);
+                    if (userSlots == 0)
+                    {
+                        Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+                        argsObj["reason"] = "limit";
+                        sendRedemptionFailure();
+                        return false;
+                    }
+                    while (userSlots.HasValue && levels.Count > userSlots.Value)
+                        levels.RemoveAt(UnityEngine.Random.Range(0, levels.Count));
+
                     if (Plugin.Instance.preDownloadEnabled.Value)
                     {
                         // Download each workshop item (one per pack) before its levels go into
@@ -216,7 +243,7 @@ public class W2PCore
                         // Call your function
                         PlaylistItem playlistItem = new PlaylistItem(uid, workshopId, name, author);
                         MultiplayerApi.AddLevelToPlaylist(playlistItem, false);
-                        requestQueue.Add(new(name, uid));
+                        requestQueue.Add(new(name, uid, user));
                         requestedUids.Add(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
@@ -268,6 +295,19 @@ public class W2PCore
             sendRedemptionFailure();
             return false;
         }
+    }
+
+    // Slots the user has left under the per-user limit, or null when unlimited / no user.
+    // Only requests still in the playlist count, so played, skipped or removed tracks free a slot.
+    private int? remainingUserSlots(string user)
+    {
+        int limit = Plugin.Instance.maxRequestsPerUser.Value;
+        if (limit <= 0 || string.IsNullOrEmpty(user))
+            return null;
+        var playlistUids = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
+        int waiting = requestQueue.Count(r => string.Equals(r.user, user, StringComparison.OrdinalIgnoreCase)
+                                             && playlistUids.Contains(r.uid));
+        return Math.Max(0, limit - waiting);
     }
 
     public void nextRequestQueue()
