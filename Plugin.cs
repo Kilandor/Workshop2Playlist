@@ -1,4 +1,5 @@
 ﻿using System;
+using ZeepkistClient;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -59,6 +60,7 @@ public class Plugin : BaseUnityPlugin
         ChatCommandApi.RegisterLocalChatCommand<StopAutoQueue>();
         
         RacingApi.LevelLoaded += Core.levelLoaded;
+        ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
         //Register Events
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction += OnStreamerbotUDPEvent;
         
@@ -71,6 +73,7 @@ public class Plugin : BaseUnityPlugin
     private void OnDestroy()
     {
         RacingApi.LevelLoaded -= Core.levelLoaded;
+        ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
         harmony?.UnpatchSelf();
         harmony = null;

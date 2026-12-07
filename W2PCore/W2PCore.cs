@@ -551,9 +551,65 @@ public class W2PCore
     private static float lastPlaylistChangeTime = -100f;
     private bool nextLevelSendScheduled;
 
-    internal static void markPlaylistChanged()
+    // A playlist change was just sent. It carries the full current state, so any queued resync is no
+    // longer needed; a change from anything but the resync itself also resets the retry count.
+    internal static void markPlaylistChanged(bool fromResync = false)
     {
         lastPlaylistChangeTime = UnityEngine.Time.unscaledTime;
+        resyncQueued = false;
+        resyncToken++;
+        if (!fromResync)
+            resyncAttempts = 0;
+    }
+
+    // ---- "Too fast" watcher ----
+    // The server drops a playlist change sent too soon after the previous one and only says so in
+    // chat. We can't tell whose change it was, so queue one resend of the full current playlist
+    // state; a newer change cancels it, and a rejected resend queues itself again (up to a cap).
+    private const string TooFastText = "change playlist again too fast";
+    private const int MaxResyncAttempts = 3;
+    private static bool resyncQueued;
+    private static int resyncToken;
+    private static int resyncAttempts;
+
+    internal static void onChatMessage(ZeepkistChatMessage message)
+    {
+        // Server messages have no player. Replayed chat history doesn't raise this event.
+        if (message == null || message.Player != null || message.Message == null
+            || message.Message.IndexOf(TooFastText, StringComparison.OrdinalIgnoreCase) < 0)
+            return;
+        MainThread.Run(() => queueResync(message.Message));
+    }
+
+    private static void queueResync(string serverMessage)
+    {
+        if (resyncQueued || !Utilities.CanControlPlaylist())
+            return;
+        if (resyncAttempts >= MaxResyncAttempts)
+        {
+            Utilities.Log($"Server rejected the playlist change {resyncAttempts} times in a row; giving up until the next change.", Utilities.LogLevel.Warning);
+            return;
+        }
+
+        // "Please wait 1.60 seconds": wait that long plus a margin (3s if it can't be read).
+        float wait = 3f;
+        var match = System.Text.RegularExpressions.Regex.Match(serverMessage, @"wait\s+([0-9]+(?:\.[0-9]+)?)");
+        if (match.Success && float.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float seconds))
+            wait = seconds + 0.5f;
+
+        resyncQueued = true;
+        int token = ++resyncToken;
+        Utilities.Log($"Server said playlist change was too fast; resending the playlist in {wait:0.0}s.", Utilities.LogLevel.Info);
+        Task.Delay(TimeSpan.FromSeconds(wait)).ContinueWith(_ => MainThread.Run(() =>
+        {
+            if (!resyncQueued || token != resyncToken || !Utilities.CanControlPlaylist())
+                return;
+            resyncQueued = false;
+            resyncAttempts++;
+            MultiplayerApi.UpdateServerPlaylist();
+            markPlaylistChanged(fromResync: true);
+        }));
     }
 
     private void sendDesiredNextLevel()
