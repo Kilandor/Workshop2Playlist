@@ -18,7 +18,7 @@ internal static class SelectNextLevelPatch
         if (!desired.HasValue || desired.Value == nextIndex)
             return;
 
-        Utilities.Log($"W2P: game picked index {nextIndex} as next, using {desired.Value} instead.", Utilities.LogLevel.Info);
+        Utilities.Log($"Game picked index {nextIndex} as next, using {desired.Value} instead.", Utilities.LogLevel.Info);
         nextIndex = desired.Value;
         // The game reads this back after sending; keep it in step.
         ZeepkistNetwork.CurrentLobby.NextPlaylistIndex = desired.Value;
