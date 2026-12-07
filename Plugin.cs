@@ -38,7 +38,7 @@ public class Plugin : BaseUnityPlugin
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
     public static ConfigEntry<KeyCode> keySkipNext { get; private set; }
     public static ConfigEntry<KeyCode> keyResetQueue { get; private set; }
-    public static ConfigEntry<KeyCode> keyStopAutoQueue { get; private set; }
+    public static ConfigEntry<KeyCode> keyPauseRequests { get; private set; }
     public static ConfigEntry<KeyCode> keyToggleShuffle { get; private set; }
     
 
@@ -57,7 +57,7 @@ public class Plugin : BaseUnityPlugin
         ChatCommandApi.RegisterLocalChatCommand<SkipNextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<NextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<ToggleShuffle>();
-        ChatCommandApi.RegisterLocalChatCommand<StopAutoQueue>();
+        ChatCommandApi.RegisterLocalChatCommand<PauseRequests>();
         
         RacingApi.LevelLoaded += Core.levelLoaded;
         ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
@@ -134,7 +134,7 @@ public class Plugin : BaseUnityPlugin
             renamedFrom: ("2. Keys", "queueNext"));
         keySkipNext = Bind("4. Keys", "Skip next", KeyCode.None, "Key to skip the next requested track.");
         keyResetQueue = Bind("4. Keys", "Reset queue", KeyCode.None, "Key to clear the request queue.");
-        keyStopAutoQueue = Bind("4. Keys", "Stop auto-queue", KeyCode.None, "Key to stop auto-queue, keeping the requests.");
+        keyPauseRequests = Bind("4. Keys", "Pause requests", KeyCode.None, "Key to pause requests, keeping them queued.");
         keyToggleShuffle = Bind("4. Keys", "Toggle shuffle", KeyCode.None, "Key to toggle playlist shuffle.");
 
         // 9. Dev / Debug
@@ -206,8 +206,8 @@ public class Plugin : BaseUnityPlugin
                     case "queueReset":
                         Core.resetRequestQueue();
                         break;
-                    case "autoQueueStop":
-                        Core.stopAutoQueue();
+                    case "pauseRequests":
+                        Core.pauseRequests();
                         break;
                     case "toggleShuffle":
                         Core.toggleShuffle().Forget("Toggle shuffle");
@@ -243,8 +243,8 @@ public class Plugin : BaseUnityPlugin
             Core.skipNextRequestQueue().Forget("Skip next request");
         if (KeyPressed(keyResetQueue))
             Core.resetRequestQueue();
-        if (KeyPressed(keyStopAutoQueue))
-            Core.stopAutoQueue();
+        if (KeyPressed(keyPauseRequests))
+            Core.pauseRequests();
         if (KeyPressed(keyToggleShuffle))
             Core.toggleShuffle().Forget("Toggle shuffle");
     }

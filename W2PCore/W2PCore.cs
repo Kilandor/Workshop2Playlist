@@ -267,7 +267,7 @@ public class W2PCore
                    
                     
                     asyncUpdateServerPlaylist().Forget("Update server playlist");
-                    // Stopped: a new request may now be next in playlist order; keep it waiting.
+                    // Paused: a new request may now be next in playlist order; keep it waiting.
                     // (With shuffle, W2P already lined up a non-request when the level started.)
                     if (autoQueuePaused && !ZeepkistNetwork.CurrentLobby.PlaylistRandom)
                         keepRequestsWaiting();
@@ -377,7 +377,7 @@ public class W2PCore
     // The level W2P wants played next this round (cleared when a level starts, or when the host
     // picks a different next level by hand, so W2P never overrides the host's choice).
     private string desiredNextUid;
-    // Set by "stop": until next is pressed again, waiting requests are kept from playing at each level start.
+    // Set by "pause": until next is pressed again, waiting requests are kept from playing at each level start.
     private bool autoQueuePaused;
 
     // Turns auto-queue on (if enabled) and remembers where the normal playlist was going next.
@@ -442,23 +442,23 @@ public class W2PCore
     /// Pauses auto-queue without clearing the requests (e.g. the host steps away): the normal
     /// playlist resumes and requests wait until "next" is pressed again, which restarts the chain.
     /// </summary>
-    // Stop: hold every request (waiting now or added later) until next is pressed, whether or not
+    // Pause: hold every request (waiting now or added later) until next is pressed, whether or not
     // auto-queue is running, so nothing requested plays while the host is away.
-    public void stopAutoQueue()
+    public void pauseRequests()
     {
         if (autoQueuePaused)
         {
-            Utilities.sendMessenger("Requests are already stopped; use next to resume.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+            Utilities.sendMessenger("Requests are already paused; use next to resume.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
             return;
         }
-        Utilities.Log($"Requests stopped by host with {requestQueue.Count} request(s) waiting.", Utilities.LogLevel.Info);
+        Utilities.Log($"Requests paused by host with {requestQueue.Count} request(s) waiting.", Utilities.LogLevel.Info);
         if (autoQueueActive)
         {
             finishAutoQueue(paused: true);
             return;
         }
         autoQueuePaused = true;
-        Utilities.sendMessenger($"Requests stopped, {requestQueue.Count} request(s) waiting.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        Utilities.sendMessenger($"Requests paused, {requestQueue.Count} request(s) waiting.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
         keepRequestsWaiting();
     }
 
@@ -477,7 +477,7 @@ public class W2PCore
         int index = pausedNextIndex();
         if (index >= 0)
         {
-            Utilities.Log($"Requests stopped: lining up {lobby.Playlist[index].Name} so requests keep waiting.", Utilities.LogLevel.Info);
+            Utilities.Log($"Requests paused: lining up {lobby.Playlist[index].Name} so requests keep waiting.", Utilities.LogLevel.Info);
             setNextLevel(index);
         }
     }
@@ -545,7 +545,7 @@ public class W2PCore
             setNextLevel(index);
         string resume = index >= 0 ? $", resuming at {lobby.Playlist[index].Name}" : "";
         if (paused)
-            Utilities.sendMessenger($"Requests stopped, {requestQueue.Count} request(s) waiting{resume}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+            Utilities.sendMessenger($"Requests paused, {requestQueue.Count} request(s) waiting{resume}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
         else
             Utilities.Log($"Auto-queue finished{resume}.", Utilities.LogLevel.Info);
     }
