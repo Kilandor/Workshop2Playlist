@@ -15,6 +15,5 @@ internal class SkipNextRequestQueue : ILocalChatCommand
             return;
         }
         Plugin.Core.skipNextRequestQueue().Forget("Skip next request");
-        Utilities.SendLocalChatMessage("Skipped next request in queue.");
     }
 }

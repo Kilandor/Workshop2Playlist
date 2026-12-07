@@ -690,6 +690,7 @@ public class W2PCore
         autoQueuePaused = false;
         updateRequestQueueCount();
         finishAutoQueue();
+        Utilities.sendMessenger("Request queue reset.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
     }
     
     private bool skipNextCooldown;
@@ -730,6 +731,7 @@ public class W2PCore
 
             requestQueue.RemoveAt(0);
             updateRequestQueueCount();
+            Utilities.sendMessenger($"Skipped {request.name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
 
             // The skipped request was the one queued next; move the chain on.
             if (autoQueueActive)

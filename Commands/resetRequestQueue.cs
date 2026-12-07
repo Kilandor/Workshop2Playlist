@@ -15,6 +15,5 @@ internal class ResetRequestQueue : ILocalChatCommand
             return;
         }
         Plugin.Core.resetRequestQueue();
-        Utilities.SendLocalChatMessage("Request queue reset.");
     }
 }
