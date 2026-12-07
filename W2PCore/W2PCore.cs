@@ -267,6 +267,10 @@ public class W2PCore
                    
                     
                     asyncUpdateServerPlaylist().Forget("Update server playlist");
+                    // Stopped: a new request may now be next in playlist order; keep it waiting.
+                    // (With shuffle, W2P already lined up a non-request when the level started.)
+                    if (autoQueuePaused && !ZeepkistNetwork.CurrentLobby.PlaylistRandom)
+                        keepRequestsWaiting();
                     if (user != "" && rewardId != "" && redemptionId != "")
                     {
                         argsObj["status"] = true;
@@ -327,6 +331,12 @@ public class W2PCore
     {
         if (requestQueue.Count == 0)
         {
+            if (autoQueuePaused)
+            {
+                autoQueuePaused = false;
+                Utilities.sendMessenger("Requests resumed; the request queue is empty.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+                return;
+            }
             Utilities.sendMessenger("Requested tracks list is empty.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             return;
         }
@@ -432,15 +442,24 @@ public class W2PCore
     /// Pauses auto-queue without clearing the requests (e.g. the host steps away): the normal
     /// playlist resumes and requests wait until "next" is pressed again, which restarts the chain.
     /// </summary>
+    // Stop: hold every request (waiting now or added later) until next is pressed, whether or not
+    // auto-queue is running, so nothing requested plays while the host is away.
     public void stopAutoQueue()
     {
-        if (!autoQueueActive)
+        if (autoQueuePaused)
         {
-            Utilities.sendMessenger("Auto-queue isn't running.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+            Utilities.sendMessenger("Requests are already stopped; use next to resume.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
             return;
         }
-        Utilities.Log($"Auto-queue stopped by host with {requestQueue.Count} request(s) waiting.", Utilities.LogLevel.Info);
-        finishAutoQueue(paused: true);
+        Utilities.Log($"Requests stopped by host with {requestQueue.Count} request(s) waiting.", Utilities.LogLevel.Info);
+        if (autoQueueActive)
+        {
+            finishAutoQueue(paused: true);
+            return;
+        }
+        autoQueuePaused = true;
+        Utilities.sendMessenger($"Requests stopped, {requestQueue.Count} request(s) waiting.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        keepRequestsWaiting();
     }
 
     // While paused, at each level start: if the level coming up next is a waiting request,
@@ -448,10 +467,7 @@ public class W2PCore
     private void keepRequestsWaiting()
     {
         if (requestQueue.Count == 0)
-        {
-            autoQueuePaused = false;
             return;
-        }
         var lobby = ZeepkistNetwork.CurrentLobby;
         int count = lobby.Playlist.Count;
         if (count == 0)
@@ -461,7 +477,7 @@ public class W2PCore
         int index = pausedNextIndex();
         if (index >= 0)
         {
-            Utilities.Log($"Auto-queue stopped: lining up {lobby.Playlist[index].Name} so requests keep waiting.", Utilities.LogLevel.Info);
+            Utilities.Log($"Requests stopped: lining up {lobby.Playlist[index].Name} so requests keep waiting.", Utilities.LogLevel.Info);
             setNextLevel(index);
         }
     }
@@ -529,7 +545,7 @@ public class W2PCore
             setNextLevel(index);
         string resume = index >= 0 ? $", resuming at {lobby.Playlist[index].Name}" : "";
         if (paused)
-            Utilities.sendMessenger($"Auto-queue stopped, {requestQueue.Count} request(s) waiting{resume}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+            Utilities.sendMessenger($"Requests stopped, {requestQueue.Count} request(s) waiting{resume}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
         else
             Utilities.Log($"Auto-queue finished{resume}.", Utilities.LogLevel.Info);
     }

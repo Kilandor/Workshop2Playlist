@@ -6,7 +6,7 @@ internal class StopAutoQueue : ILocalChatCommand
 {
     public string Prefix => "/";
     public string Command => "w2p stop";
-    public string Description => "Stops auto-queue without clearing requests; the playlist resumes and requests wait until next is used again.";
+    public string Description => "Stops requests from playing (they stay queued) until next is used again.";
     public void Handle(string arguments)
     {
         if (!Utilities.CanControlPlaylist())

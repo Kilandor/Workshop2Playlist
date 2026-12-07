@@ -68,5 +68,5 @@ These commands (and their keys) only work while you are hosting an online lobby 
 - **/w2p skip**  - Skips the next request in the queue and removes it.
 - **/w2p next**  - Sets the next request in the queue to be played.
 - **/w2p shuffle** - Toggles the playlist shuffle setting.
-- **/w2p stop**  - Stops auto-queue without clearing the requests (e.g. when stepping away). The normal playlist resumes and waiting requests are skipped every round until next is used again, which restarts auto-queue. A request you pick yourself from the playlist menu still plays. Streamer.bot: send action **autoQueueStop**.
+- **/w2p stop**  - Stops requests from playing without clearing them (e.g. when stepping away), whether or not auto-queue is running. Waiting requests, and any that come in while stopped, are skipped every round until next is used again. A request you pick yourself from the playlist menu still plays. Streamer.bot: send action **autoQueueStop**.
  
