@@ -240,6 +240,10 @@ public class W2PCore
                     if (userSlots.HasValue && !Plugin.Instance.packCountsAsOne.Value)
                         trimLevels(levels, userSlots.Value);
 
+                    // Don't start a download for a lobby the host has already left.
+                    if (rejectIfLeftLobby())
+                        return false;
+
                     if (Plugin.Instance.preDownloadEnabled.Value)
                     {
                         // Download each workshop item (one per pack) before its levels go into
@@ -970,6 +974,8 @@ public class W2PCore
         requestQueue.Clear();
         requestedUids.Clear();
         autoQueuePaused = false;
+        // Cancel a next-level change still waiting for the send gap.
+        desiredNextUid = null;
         updateRequestQueueCount();
         finishAutoQueue();
         Utilities.sendMessenger("Request queue reset.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
