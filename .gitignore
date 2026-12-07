@@ -369,3 +369,6 @@ logo.pxz
 
 # Local backend test files
 Backend/
+
+# Private local notes
+FUTURE_FEATURES.md
