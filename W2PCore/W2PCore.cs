@@ -46,9 +46,9 @@ public class W2PCore
     /// they arrive, so they are added to the playlist in redemption order and the
     /// duplicate check always sees the previous request's levels. Call on the main thread.
     /// </summary>
-    public void queueWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "")
+    public void queueWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "", bool? randomPack = null)
     {
-        pendingWorkshopRequests.Enqueue(() => addWorkshopItem(workshopUrl, user, rewardId, redemptionId));
+        pendingWorkshopRequests.Enqueue(() => addWorkshopItem(workshopUrl, user, rewardId, redemptionId, randomPack));
         if (!processingWorkshopRequests)
             processWorkshopRequests().Forget("Process workshop requests");
     }
@@ -79,8 +79,18 @@ public class W2PCore
         }
     }
 
-    public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "")
+    /// <param name="randomPack">Pick a pack's tracks at random when trimming it; null uses the config setting
+    /// (lets a request override it, e.g. per channel redeem).</param>
+    public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "", bool? randomPack = null)
     {
+        bool randomTrim = randomPack ?? Plugin.Instance.randomPackSelection.Value;
+        // Trims the pack to at most max tracks: random picks, or the first ones in pack order.
+        void trimLevels(JArray list, int max)
+        {
+            while (list.Count > max)
+                list.RemoveAt(randomTrim ? UnityEngine.Random.Range(0, list.Count) : list.Count - 1);
+        }
+
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
         string requestWorkshopId = null;
         if (Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
@@ -195,14 +205,7 @@ public class W2PCore
                         return false;
                     }
                     
-                    if (levels.Count > Plugin.Instance.maxPackLimit.Value)
-                    {
-                        while (levels.Count > Plugin.Instance.maxPackLimit.Value)
-                        {
-                            int index = UnityEngine.Random.Range(0, levels.Count);
-                            levels.RemoveAt(index);
-                        }
-                    }
+                    trimLevels(levels, Plugin.Instance.maxPackLimit.Value);
 
                     // Only take as many tracks as the user has slots left (the limit may have
                     // been reached by an earlier request while this one was waiting).
@@ -215,8 +218,8 @@ public class W2PCore
                         return false;
                     }
                     // With "pack counts as one", any free slot takes the whole pack.
-                    while (userSlots.HasValue && !Plugin.Instance.packCountsAsOne.Value && levels.Count > userSlots.Value)
-                        levels.RemoveAt(UnityEngine.Random.Range(0, levels.Count));
+                    if (userSlots.HasValue && !Plugin.Instance.packCountsAsOne.Value)
+                        trimLevels(levels, userSlots.Value);
 
                     if (Plugin.Instance.preDownloadEnabled.Value)
                     {

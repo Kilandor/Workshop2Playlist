@@ -12,7 +12,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks_2.png)
 - Integration with Ztreamer to allow for automatic redeems with channel points or commands. This is utilized through Streamerbot
 - Integration with Zua for in game commands for submission
-- Configure the maximum number of tracks to import from packs, then they are randomly selected
+- Configure the maximum number of tracks to import from packs; they are picked at random, or in pack order with "Random pack selection" off
 - Prevent duplicate tracks
 - Optional per-user request limit (unlimited by default): how many requested tracks one viewer can have waiting at once. A slot frees up when the track is played, skipped or removed; requests over the limit are refunded. Packs count one per track, or as a single request with the "Pack counts as one request" option
 - Requests are processed one at a time in the order they were redeemed; failed or duplicate redemptions are reported back to Streamer.bot so they can be refunded
