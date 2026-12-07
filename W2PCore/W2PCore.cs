@@ -503,12 +503,15 @@ public class W2PCore
     // "Stays on": the queue is empty, so resume the playlist but keep auto-queue on; the next
     // request that comes in is queued without pressing next.
     private bool autoQueueWaiting;
-    private void waitForRequests()
+    // keepNext: leave the current next level alone (e.g. one the host picked) instead of resuming.
+    private void waitForRequests(bool keepNext = false)
     {
         if (autoQueueWaiting)
             return;
         autoQueueWaiting = true;
         int index = takeResumeIndex();
+        if (keepNext)
+            index = -1;
         if (index >= 0)
             setNextLevel(index);
         string resume = index >= 0 ? $", resuming at {ZeepkistNetwork.CurrentLobby.Playlist[index].Name}" : "";
@@ -648,7 +651,7 @@ public class W2PCore
 
     // Requests are done (or auto-queue was paused): turn auto-queue off and, with shuffle off,
     // resume the normal playlist.
-    private void finishAutoQueue(bool paused = false)
+    private void finishAutoQueue(bool paused = false, bool keepNext = false)
     {
         if (!autoQueueActive)
             return;
@@ -666,6 +669,8 @@ public class W2PCore
             if (index < 0 || isWaitingRequest(index))
                 index = pausedNextIndex();
         }
+        if (keepNext)
+            index = -1;
 
         if (index >= 0)
             setNextLevel(index);
@@ -918,6 +923,9 @@ public class W2PCore
     {
         if (!Utilities.CanControlPlaylist())
             return;
+        // The host removed the menu's replacement too: the menu's new choice is the replacement now.
+        if (relineAfterAccept && uid == relineMenuNextUid)
+            relineMenuNextUid = menuNextUid;
         int index = requestQueue.FindIndex(r => r.uid == uid);
         if (index < 0)
             return;
@@ -1019,6 +1027,15 @@ public class W2PCore
                 desiredNextUid = null;
             if (autoQueueActive && wasLinedUp)
                 autoQueueNext();
+            else if (autoQueueActive && requestQueue.Count == 0)
+            {
+                // The last request is gone but something else is next (e.g. the host's pick):
+                // end the chain (or wait, if it stays on) without changing that next level.
+                if (Plugin.Instance.autoQueueStayOn.Value)
+                    waitForRequests(keepNext: true);
+                else
+                    finishAutoQueue(keepNext: true);
+            }
 
             await Task.Delay(2000);
         }
