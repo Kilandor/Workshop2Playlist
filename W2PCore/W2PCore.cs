@@ -659,12 +659,13 @@ public class W2PCore
             return;
         }
 
-        // "Please wait 1.60 seconds": wait that long plus a margin (3s if it can't be read).
-        float wait = 3f;
+        // "Please wait 1.60 seconds": wait that long plus a margin, but never less than the full gap:
+        // a resend inside the window is rejected again and the server's wait grows.
+        float wait = PlaylistChangeGapSeconds + 0.5f;
         var match = System.Text.RegularExpressions.Regex.Match(serverMessage, @"wait\s+([0-9]+(?:\.[0-9]+)?)");
         if (match.Success && float.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out float seconds))
-            wait = seconds + 0.5f;
+            wait = Math.Max(wait, seconds + 0.5f);
 
         resyncQueued = true;
         int token = ++resyncToken;
@@ -746,6 +747,15 @@ public class W2PCore
         await MainThread.Switch();
         try
         {
+            // Same spacing as next-level changes, or the server drops this one as "too fast".
+            float wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime;
+            if (wait > 0f)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(wait));
+                await MainThread.Switch();
+            }
+            if (!Utilities.CanControlPlaylist())
+                return;
             MultiplayerApi.UpdateServerPlaylist();
             markPlaylistChanged();
             // The delay zeepkist has for playlist updates is around 3 seconds
