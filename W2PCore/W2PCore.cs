@@ -364,13 +364,11 @@ public class W2PCore
     // The playlist track to resume at once requests are done (shuffle off), by UID with the index as fallback.
     private string resumeUid;
     private int resumeIndex = -1;
-    // The level W2P wants played next. At the end of a round the game picks its own next level
-    // (current + 1, or random); SelectNextLevelPatch swaps this one in before it is sent.
+    // The level W2P wants played next this round (cleared when a level starts, or when the host
+    // picks a different next level by hand, so W2P never overrides the host's choice).
     private string desiredNextUid;
-    // Set by "stop": until next is pressed again, waiting requests are kept from playing at every round end.
+    // Set by "stop": until next is pressed again, waiting requests are kept from playing at each level start.
     private bool autoQueuePaused;
-    // The host picked a waiting request by hand while paused; let it play this round.
-    private bool hostChoseNext;
 
     // Turns auto-queue on (if enabled) and remembers where the normal playlist was going next.
     // Must be called before the next index is changed to the request.
@@ -521,9 +519,8 @@ public class W2PCore
 
         if (paused)
         {
-            // Stay paused until next is pressed: requests wait, enforced at every round end.
+            // Stay paused until next is pressed: requests wait, enforced at each level start.
             autoQueuePaused = true;
-            hostChoseNext = false;
             if (index < 0 || isWaitingRequest(index))
                 index = pausedNextIndex();
         }
@@ -638,50 +635,31 @@ public class W2PCore
         markPlaylistChanged();
     }
 
-    // Used by ManualNextLevelPatch: the host accepted the playlist menu. If they chose a different
-    // next level than W2P's, stop overriding it this round.
+    // Used by ManualNextLevelPatch: the host accepted the playlist menu. If they picked a different
+    // next level than the one W2P lined up, the host's choice wins: W2P drops its own for this round
+    // (including a change still waiting to be sent) and picks up again when the next level starts.
+    private bool relineAfterAccept;
+
     internal void onHostAcceptedPlaylist()
     {
-        int desired = desiredNextUid == null ? -1 : ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
-        if (desired >= 0 && desired != ZeepkistNetwork.CurrentLobby.NextPlaylistIndex)
+        if (relineAfterAccept)
         {
-            Utilities.Log($"Host chose next level index {ZeepkistNetwork.CurrentLobby.NextPlaylistIndex}; not overriding it this round.", Utilities.LogLevel.Info);
-            desiredNextUid = null;
+            relineAfterAccept = false;
+            if (autoQueueActive)
+                autoQueueNext();
+            return;
         }
-        if (autoQueuePaused && isWaitingRequest(ZeepkistNetwork.CurrentLobby.NextPlaylistIndex))
-        {
-            Utilities.Log("Host chose a waiting request as next; letting it play while paused.", Utilities.LogLevel.Info);
-            hostChoseNext = true;
-        }
+        if (desiredNextUid == null)
+            return;
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int next = lobby.NextPlaylistIndex;
+        if (next >= 0 && next < lobby.Playlist.Count && lobby.Playlist[next].UID == desiredNextUid)
+            return;
+        string name = next >= 0 && next < lobby.Playlist.Count ? lobby.Playlist[next].Name : $"index {next}";
+        Utilities.Log($"Host chose {name} as next; W2P won't change it this round.", Utilities.LogLevel.Info);
+        desiredNextUid = null;
     }
 
-    // Used by SelectNextLevelPatch: the playlist index W2P wants next, or null to keep the game's pick.
-    internal int? getDesiredNextIndex(int gameNextIndex)
-    {
-        if (!Utilities.CanControlPlaylist())
-            return null;
-        if (desiredNextUid != null)
-        {
-            int index = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
-            if (index >= 0)
-                return index;
-        }
-        if (autoQueuePaused && !hostChoseNext)
-        {
-            if (requestQueue.Count == 0)
-            {
-                autoQueuePaused = false;
-                return null;
-            }
-            if (isWaitingRequest(gameNextIndex))
-            {
-                int index = pausedNextIndex();
-                return index >= 0 ? index : (int?)null;
-            }
-        }
-        return null;
-    }
-    
     public static async Task asyncUpdateServerPlaylist()
     {
         // Ensure only one call runs at a time
@@ -705,7 +683,7 @@ public class W2PCore
     {
         // A new level started, so the level W2P wanted next has been used (or replaced).
         desiredNextUid = null;
-        hostChoseNext = false;
+        relineAfterAccept = false;
 
         if((requestQueue.Count == 0 && !autoQueueActive) || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
@@ -778,13 +756,14 @@ public class W2PCore
         Utilities.Log($"{request.name} removed from the playlist; dropped from the request queue.", Utilities.LogLevel.Info);
         Utilities.sendMessenger($"Removed {request.name} from the request queue.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
 
-        // It was the request auto-queue had lined up next: line up the following one instead.
-        // Only the round-end swap is updated; the menu's own next pick is about to be sent.
+        // It was the request auto-queue had lined up next. The menu picks its own next level when a
+        // track is removed, so once the host accepts the menu, line up the following request instead
+        // (or finish auto-queue if none are left) rather than treating it as the host's choice.
         if (desiredNextUid == uid)
         {
-            desiredNextUid = autoQueueActive ? requestQueue.FirstOrDefault()?.uid : null;
-            if (autoQueueActive && desiredNextUid == null)
-                finishAutoQueue();
+            desiredNextUid = null;
+            if (autoQueueActive)
+                relineAfterAccept = true;
         }
     }
 
