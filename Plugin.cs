@@ -72,30 +72,51 @@ public class Plugin : BaseUnityPlugin
         harmony = null;
     }
     
+    // ZeepSDK's settings tooltip doesn't wrap, so long descriptions run off screen: break them into lines.
+    private static string Tooltip(string text, int width = 70)
+    {
+        var lines = new System.Collections.Generic.List<string>();
+        var line = new System.Text.StringBuilder();
+        foreach (string word in text.Split(' '))
+        {
+            if (line.Length > 0 && line.Length + 1 + word.Length > width)
+            {
+                lines.Add(line.ToString());
+                line.Clear();
+            }
+            if (line.Length > 0)
+                line.Append(' ');
+            line.Append(word);
+        }
+        if (line.Length > 0)
+            lines.Add(line.ToString());
+        return string.Join("\n", lines);
+    }
+
     private void ConfigSetup()
     {
         modEnabled = Config.Bind("1. General", "Plugin Enabled", true, "Is the plugin currently enabled?");
         messengerDuration = Config.Bind("1. General", "Messenger duration", 5f, "How long the message shows up for.");
         maxPackLimit = Config.Bind("1. General", "Maximum pack import", 5,
-            new ConfigDescription("The maximum number of tracks from a pack to import, will picked randomly.",
+            new ConfigDescription(Tooltip("The maximum number of tracks from a pack to import, picked at random unless \"Random pack selection\" is off."),
                 new AcceptableValueRange<int>(1, 100)));
         maxRequestsPerUser = Config.Bind("1. General", "Maximum requests per user", 0,
-            new ConfigDescription("How many requested tracks one user can have waiting in the queue at once (0 = unlimited). " +
-                "A slot frees up once the track is played, skipped or removed from the playlist.",
+            new ConfigDescription(Tooltip("How many requested tracks one user can have waiting in the queue at once (0 = unlimited). " +
+                "A slot frees up once the track is played, skipped or removed from the playlist."),
                 new AcceptableValueRange<int>(0, 100)));
         packCountsAsOne = Config.Bind("1. General", "Pack counts as one request", false,
-            "For the per-user limit, count a pack as a single request instead of one per track. " +
-            "Its slot frees up once all of its tracks are played, skipped or removed.");
+            Tooltip("For the per-user limit, count a pack as a single request instead of one per track. " +
+            "Its slot frees up once all of its tracks are played, skipped or removed."));
         randomPackSelection = Config.Bind("1. General", "Random pack selection", true,
-            "When a pack has more tracks than can be added, pick them at random. Disable to take them in the pack's own order, from the start.");
+            Tooltip("When a pack has more tracks than can be added, pick them at random. Disable to take them in the pack's own order, from the start."));
         keepRequestsOnPlaylistLoad = Config.Bind("1. General", "Keep requests on playlist change", true,
-            "When you load a different playlist, add the tracks still waiting in the request queue to the end of the new one, so the queue keeps working.");
+            Tooltip("When you load a different playlist, add the tracks still waiting in the request queue to the end of the new one, so the queue keeps working."));
         preDownloadEnabled = Config.Bind("1. General", "Pre-download workshop items", true,
-            "Download a requested workshop item (subscribing if the game's auto-subscribe setting is on) before adding its levels to the playlist. " +
-            "Avoids errors when an item is downloaded on demand as its level comes up. Disable to add levels immediately and let the game download them.");
+            Tooltip("Download a requested workshop item (subscribing if the game's auto-subscribe setting is on) before adding its levels to the playlist. " +
+            "Avoids errors when an item is downloaded on demand as its level comes up. Disable to add levels immediately and let the game download them."));
         autoQueueEnabled = Config.Bind("1. General", "Auto-queue requests", true,
-            "After pressing queue next once, keep queuing the next request each time a level starts until the request queue is empty. " +
-            "With shuffle off, the playlist then resumes at the track that was coming up before. Disable to queue one request per press.");
+            Tooltip("After pressing queue next once, keep queuing the next request each time a level starts until the request queue is empty. " +
+            "With shuffle off, the playlist then resumes at the track that was coming up before. Disable to queue one request per press."));
         
         keyQueueNext = Config.Bind("2. Keys", "queueNext", KeyCode.Keypad5, "Key to press to queue the next request track.");
         
