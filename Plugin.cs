@@ -28,6 +28,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<float> messengerDuration;
     public ConfigEntry<int> maxPackLimit;
     public ConfigEntry<int> maxRequestsPerUser;
+    public ConfigEntry<bool> packCountsAsOne;
     public ConfigEntry<bool> preDownloadEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
     
@@ -80,6 +81,9 @@ public class Plugin : BaseUnityPlugin
             new ConfigDescription("How many requested tracks one user can have waiting in the queue at once (0 = unlimited). " +
                 "A slot frees up once the track is played, skipped or removed from the playlist.",
                 new AcceptableValueRange<int>(0, 100)));
+        packCountsAsOne = Config.Bind("1. General", "Pack counts as one request", false,
+            "For the per-user limit, count a pack as a single request instead of one per track. " +
+            "Its slot frees up once all of its tracks are played, skipped or removed.");
         preDownloadEnabled = Config.Bind("1. General", "Pre-download workshop items", true,
             "Download a requested workshop item (subscribing if the game's auto-subscribe setting is on) before adding its levels to the playlist. " +
             "Avoids errors when an item is downloaded on demand as its level comes up. Disable to add levels immediately and let the game download them.");

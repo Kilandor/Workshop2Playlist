@@ -14,7 +14,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Integration with Zua for in game commands for submission
 - Configure the maximum number of tracks to import from packs, then they are randomly selected
 - Prevent duplicate tracks
-- Optional per-user request limit (unlimited by default): how many requested tracks one viewer can have waiting at once. A slot frees up when the track is played, skipped or removed; requests over the limit are refunded
+- Optional per-user request limit (unlimited by default): how many requested tracks one viewer can have waiting at once. A slot frees up when the track is played, skipped or removed; requests over the limit are refunded. Packs count one per track, or as a single request with the "Pack counts as one request" option
 - Requests are processed one at a time in the order they were redeemed; failed or duplicate redemptions are reported back to Streamer.bot so they can be refunded
 - Queue the next requested track with a button in-game, Stream Deck, or streamer.bot action.
 - Auto-queue (on by default): after queuing next once, each following request is queued automatically until the queue is empty; with shuffle off the playlist then resumes at the track that was coming up before.

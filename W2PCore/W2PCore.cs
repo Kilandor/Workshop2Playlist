@@ -17,12 +17,15 @@ public class RequestQueue
     public string uid { get; set; }
     // Who requested it ("" for requests without a user, e.g. Zua).
     public string user { get; set; }
+    // Tracks added by the same request (one pack) share this id.
+    public int requestId { get; set; }
 
-    public RequestQueue(string trackName, string trackUID, string requestUser = "")
+    public RequestQueue(string trackName, string trackUID, string requestUser = "", int requestGroup = 0)
     {
         name = trackName;
         uid = trackUID;
         user = requestUser ?? "";
+        requestId = requestGroup;
     }
 }
 public class W2PCore
@@ -211,7 +214,8 @@ public class W2PCore
                         sendRedemptionFailure();
                         return false;
                     }
-                    while (userSlots.HasValue && levels.Count > userSlots.Value)
+                    // With "pack counts as one", any free slot takes the whole pack.
+                    while (userSlots.HasValue && !Plugin.Instance.packCountsAsOne.Value && levels.Count > userSlots.Value)
                         levels.RemoveAt(UnityEngine.Random.Range(0, levels.Count));
 
                     if (Plugin.Instance.preDownloadEnabled.Value)
@@ -233,6 +237,7 @@ public class W2PCore
                         }
                     }
 
+                    int requestGroup = ++lastRequestId;
                     foreach (JObject level in levels)
                     {
                         string uid = level["UID"]?.ToString() ?? "";
@@ -243,7 +248,7 @@ public class W2PCore
                         // Call your function
                         PlaylistItem playlistItem = new PlaylistItem(uid, workshopId, name, author);
                         MultiplayerApi.AddLevelToPlaylist(playlistItem, false);
-                        requestQueue.Add(new(name, uid, user));
+                        requestQueue.Add(new(name, uid, user, requestGroup));
                         requestedUids.Add(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
@@ -299,14 +304,18 @@ public class W2PCore
 
     // Slots the user has left under the per-user limit, or null when unlimited / no user.
     // Only requests still in the playlist count, so played, skipped or removed tracks free a slot.
+    private int lastRequestId;
     private int? remainingUserSlots(string user)
     {
         int limit = Plugin.Instance.maxRequestsPerUser.Value;
         if (limit <= 0 || string.IsNullOrEmpty(user))
             return null;
         var playlistUids = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
-        int waiting = requestQueue.Count(r => string.Equals(r.user, user, StringComparison.OrdinalIgnoreCase)
-                                             && playlistUids.Contains(r.uid));
+        var waitingTracks = requestQueue.Where(r => string.Equals(r.user, user, StringComparison.OrdinalIgnoreCase)
+                                                    && playlistUids.Contains(r.uid));
+        int waiting = Plugin.Instance.packCountsAsOne.Value
+            ? waitingTracks.Select(r => r.requestId).Distinct().Count()
+            : waitingTracks.Count();
         return Math.Max(0, limit - waiting);
     }
 
