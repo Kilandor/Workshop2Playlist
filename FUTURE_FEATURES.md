@@ -10,6 +10,10 @@ Ideas planned for later. Most involve Streamer.bot changes alongside the mod.
 - Per-reward config/settings sent from Streamer.bot with the request, e.g. whether a pack's tracks are picked at random or in order.
 - The mod already accepts a per-request `randomPack` override (`queueWorkshopItem` / `addWorkshopItem`); it only needs reading from the Streamer.bot message.
 
+## Mod-driven Streamer.bot queue
+- Have the Streamer.bot side auto-advance its queue once a requested item is completed.
+- Likely better to move that handling into the mod, so the mod stays authoritative and configurable and Streamer.bot is only a relay between Twitch and the mod.
+
 ## Pick a specific track from a map pack
 - Let a viewer request one track out of a pack instead of the whole pack (likely via a GraphQL query).
 
