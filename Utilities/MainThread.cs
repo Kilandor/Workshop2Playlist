@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Concurrent;
-using System.Threading.Tasks;
+using System.Runtime.CompilerServices;
 
 namespace Workshop2Playlist;
 
@@ -21,12 +21,18 @@ public static class MainThread
 
     /// <summary>
     /// Await this to continue on the main thread, e.g. after an HTTP request.
+    /// The continuation is always queued and run by Drain, so it can never resume on the calling
+    /// thread (a completed TaskCompletionSource could, if Drain finished it before the await).
     /// </summary>
-    public static Task Switch()
+    public static SwitchAwaitable Switch() => default;
+
+    public readonly struct SwitchAwaitable : ICriticalNotifyCompletion
     {
-        var tcs = new TaskCompletionSource<bool>();
-        Run(() => tcs.SetResult(true));
-        return tcs.Task;
+        public SwitchAwaitable GetAwaiter() => this;
+        public bool IsCompleted => false;
+        public void GetResult() { }
+        public void OnCompleted(Action continuation) => Run(continuation);
+        public void UnsafeOnCompleted(Action continuation) => Run(continuation);
     }
 
     /// <summary>Called from Plugin.Update, which runs on the main thread.</summary>
