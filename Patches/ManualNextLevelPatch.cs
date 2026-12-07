@@ -13,6 +13,7 @@ internal static class ManualNextLevelPatch
 {
     private static void Postfix()
     {
+        W2PCore.markPlaylistChanged();
         Plugin.Core?.onHostAcceptedPlaylist();
     }
 }

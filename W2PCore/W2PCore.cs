@@ -445,6 +445,29 @@ public class W2PCore
         finishAutoQueue(paused: true);
     }
 
+    // While paused, at each level start: if the level coming up next is a waiting request,
+    // line up one that isn't. With shuffle the game's pick isn't known yet, so pick one each round.
+    private void keepRequestsWaiting()
+    {
+        if (requestQueue.Count == 0)
+        {
+            autoQueuePaused = false;
+            return;
+        }
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int count = lobby.Playlist.Count;
+        if (count == 0)
+            return;
+        if (!lobby.PlaylistRandom && !isWaitingRequest((lobby.CurrentPlaylistIndex + 1) % count))
+            return;
+        int index = pausedNextIndex();
+        if (index >= 0)
+        {
+            Utilities.Log($"Auto-queue stopped: lining up {lobby.Playlist[index].Name} so requests keep waiting.", Utilities.LogLevel.Info);
+            setNextLevel(index);
+        }
+    }
+
     private bool isWaitingRequest(int index)
     {
         var playlist = ZeepkistNetwork.CurrentLobby.Playlist;
@@ -516,8 +539,46 @@ public class W2PCore
 
     private void setNextLevel(int index)
     {
-        MultiplayerApi.SetNextLevelIndex(index);
         desiredNextUid = ZeepkistNetwork.CurrentLobby.Playlist[index].UID;
+        ZeepkistNetwork.CurrentLobby.NextPlaylistIndex = index;
+        sendDesiredNextLevel();
+    }
+
+    // The server rejects playlist changes that come too close together ("Tried to change playlist
+    // again too fast"), which silently drops the change. Space W2P's next-level changes out from
+    // the last playlist change; if one is waiting, the latest choice is what gets sent.
+    private const float PlaylistChangeGapSeconds = 3f;
+    private static float lastPlaylistChangeTime = -100f;
+    private bool nextLevelSendScheduled;
+
+    internal static void markPlaylistChanged()
+    {
+        lastPlaylistChangeTime = UnityEngine.Time.unscaledTime;
+    }
+
+    private void sendDesiredNextLevel()
+    {
+        float wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime;
+        if (wait > 0f)
+        {
+            if (!nextLevelSendScheduled)
+            {
+                nextLevelSendScheduled = true;
+                Task.Delay(TimeSpan.FromSeconds(wait)).ContinueWith(_ => MainThread.Run(() =>
+                {
+                    nextLevelSendScheduled = false;
+                    sendDesiredNextLevel();
+                }));
+            }
+            return;
+        }
+        if (desiredNextUid == null || !Utilities.CanControlPlaylist())
+            return;
+        int index = ZeepkistNetwork.CurrentLobby.Playlist.FindIndex(l => l.UID == desiredNextUid);
+        if (index < 0)
+            return;
+        MultiplayerApi.SetNextLevelIndex(index);
+        markPlaylistChanged();
     }
 
     // Used by ManualNextLevelPatch: the host accepted the playlist menu. If they chose a different
@@ -573,6 +634,7 @@ public class W2PCore
         try
         {
             MultiplayerApi.UpdateServerPlaylist();
+            markPlaylistChanged();
             // The delay zeepkist has for playlist updates is around 3 seconds
             await Task.Delay(5000); 
         }
@@ -604,6 +666,8 @@ public class W2PCore
         // Keep the chain going: queue the next request, or resume the playlist when done.
         if (autoQueueActive)
             autoQueueNext();
+        else if (autoQueuePaused)
+            keepRequestsWaiting();
     }
 
     // ---- Playlist menu: loading a playlist / removing a level ----
