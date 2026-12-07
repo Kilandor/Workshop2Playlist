@@ -8,6 +8,7 @@ Ideas planned for later. Most involve Streamer.bot changes alongside the mod.
 
 ## Advanced channel reward settings
 - Per-reward config/settings sent from Streamer.bot with the request, e.g. whether a pack's tracks are picked at random or in order.
+- More channel redeems with their own limits, e.g. a cap on a track's author time, so long tracks need a separate, more expensive redeem.
 - The mod already accepts a per-request `randomPack` override (`queueWorkshopItem` / `addWorkshopItem`); it only needs reading from the Streamer.bot message.
 
 ## Mod-driven Streamer.bot queue
