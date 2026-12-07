@@ -49,7 +49,9 @@ public class W2PCore
     /// </summary>
     public void queueWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "", bool? randomPack = null)
     {
-        pendingWorkshopRequests.Enqueue(() => addWorkshopItem(workshopUrl, user, rewardId, redemptionId, randomPack));
+        // Remember the lobby the request came in for; it's refunded if the host leaves it first.
+        string lobbyId = ZeepkistNetwork.CurrentLobby?.ID;
+        pendingWorkshopRequests.Enqueue(() => addWorkshopItem(workshopUrl, user, rewardId, redemptionId, randomPack, lobbyId));
         if (!processingWorkshopRequests)
             processWorkshopRequests().Forget("Process workshop requests");
     }
@@ -82,7 +84,8 @@ public class W2PCore
 
     /// <param name="randomPack">Pick a pack's tracks at random when trimming it; null uses the config setting
     /// (lets a request override it, e.g. per channel redeem).</param>
-    public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "", bool? randomPack = null)
+    /// <param name="lobbyId">The lobby the request was accepted in; null skips the lobby check.</param>
+    public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "", bool? randomPack = null, string lobbyId = null)
     {
         bool randomTrim = randomPack ?? Plugin.Instance.randomPackSelection.Value;
         // Trims the pack to at most max tracks: random picks, or the first ones in pack order.
@@ -122,6 +125,21 @@ public class W2PCore
                 ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
             }
         }
+
+        // Still hosting the lobby the request came in for (checked before starting and before adding).
+        bool stillInLobby() => Utilities.CanControlPlaylist()
+                               && (lobbyId == null || ZeepkistNetwork.CurrentLobby?.ID == lobbyId);
+        bool rejectIfLeftLobby()
+        {
+            if (stillInLobby())
+                return false;
+            Utilities.Log($"No longer hosting the lobby; refunding the request {workshopUrl}", Utilities.LogLevel.Info);
+            argsObj["reason"] = "lobby";
+            sendRedemptionFailure();
+            return true;
+        }
+        if (rejectIfLeftLobby())
+            return false;
 
         // Per-user limit: how many more tracks this user may have waiting (null = unlimited).
         int? userSlots = remainingUserSlots(user);
@@ -264,6 +282,9 @@ public class W2PCore
                         if (userSlots.HasValue && !Plugin.Instance.packCountsAsOne.Value)
                             trimLevels(levels, userSlots.Value);
                     }
+
+                    if (rejectIfLeftLobby())
+                        return false;
 
                     int requestGroup = ++lastRequestId;
                     foreach (JObject level in levels)
