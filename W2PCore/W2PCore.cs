@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Web;
 using Newtonsoft.Json.Linq;
 using ZeepkistClient;
+using ZeepkistNetworking;
 using ZeepSDK.Level;
 using ZeepSDK.Multiplayer;
 
@@ -603,6 +604,67 @@ public class W2PCore
         // Keep the chain going: queue the next request, or resume the playlist when done.
         if (autoQueueActive)
             autoQueueNext();
+    }
+
+    // ---- Playlist menu: loading a playlist / removing a level ----
+
+    // Before a playlist is loaded: the levels of requests still waiting, to put back afterwards.
+    internal List<OnlineZeeplevel> snapshotWaitingRequestLevels(List<OnlineZeeplevel> playlist)
+    {
+        if (!Plugin.Instance.keepRequestsOnPlaylistLoad.Value || !Utilities.CanControlPlaylist() || requestQueue.Count == 0 || playlist == null)
+            return null;
+        var waiting = requestQueue.Select(r => r.uid).ToHashSet();
+        return playlist.Where(l => waiting.Contains(l.UID)).ToList();
+    }
+
+    // After a playlist is loaded: append the waiting requests the new playlist doesn't have,
+    // in queue order. Returns how many were added.
+    internal int restoreRequestLevels(List<OnlineZeeplevel> playlist, List<OnlineZeeplevel> saved)
+    {
+        if (saved == null || saved.Count == 0 || playlist == null)
+            return 0;
+        var present = playlist.Select(l => l.UID).ToHashSet();
+        int added = 0;
+        foreach (var request in requestQueue)
+        {
+            var level = saved.FirstOrDefault(l => l.UID == request.uid);
+            if (level == null || present.Contains(level.UID))
+                continue;
+            level.played = false;
+            playlist.Add(level);
+            present.Add(level.UID);
+            added++;
+        }
+        if (added > 0)
+        {
+            Utilities.Log($"Playlist changed; added {added} waiting requested track(s) to the new playlist.", Utilities.LogLevel.Info);
+            Utilities.sendMessenger($"Kept {added} requested track(s) in the new playlist.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+        }
+        return added;
+    }
+
+    // The host removed a level from the playlist menu: if it was a waiting request, drop it from the queue.
+    internal void onHostRemovedLevel(string uid)
+    {
+        if (!Utilities.CanControlPlaylist())
+            return;
+        int index = requestQueue.FindIndex(r => r.uid == uid);
+        if (index < 0)
+            return;
+        RequestQueue request = requestQueue[index];
+        requestQueue.RemoveAt(index);
+        updateRequestQueueCount();
+        Utilities.Log($"{request.name} removed from the playlist; dropped from the request queue.", Utilities.LogLevel.Info);
+        Utilities.sendMessenger($"Removed {request.name} from the request queue.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
+
+        // It was the request auto-queue had lined up next: line up the following one instead.
+        // Only the round-end swap is updated; the menu's own next pick is about to be sent.
+        if (desiredNextUid == uid)
+        {
+            desiredNextUid = autoQueueActive ? requestQueue.FirstOrDefault()?.uid : null;
+            if (autoQueueActive && desiredNextUid == null)
+                finishAutoQueue();
+        }
     }
 
     public void updateRequestQueueCount()
