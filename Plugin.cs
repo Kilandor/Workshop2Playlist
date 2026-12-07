@@ -35,6 +35,10 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> autoQueueEnabled;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
+    public static ConfigEntry<KeyCode> keySkipNext { get; private set; }
+    public static ConfigEntry<KeyCode> keyResetQueue { get; private set; }
+    public static ConfigEntry<KeyCode> keyStopAutoQueue { get; private set; }
+    public static ConfigEntry<KeyCode> keyToggleShuffle { get; private set; }
     
 
     private void Awake()
@@ -98,40 +102,40 @@ public class Plugin : BaseUnityPlugin
     private void ConfigSetup()
     {
         // 1. General
-        modEnabled = Bind("1. General", "Enabled", true, "Is the plugin currently enabled?",
+        modEnabled = Bind("1. General", "Enabled", true, "Turn the mod on or off.",
             renamedFrom: ("1. General", "Plugin Enabled"));
-        messengerDuration = Bind("1. General", "Messenger duration", 5f, "How long the message shows up for.");
+        messengerDuration = Bind("1. General", "Messenger duration", 5f, "How long on-screen messages stay up, in seconds.");
 
         // 2. Requests
         autoQueueEnabled = Bind("2. Requests", "Auto-queue", true,
-            "After pressing queue next once, keep queuing the next request each time a level starts until the request queue is empty. " +
-            "With shuffle off, the playlist then resumes at the track that was coming up before. Disable to queue one request per press.");
+            "After you queue next once, keep queuing requests until the queue is empty.");
         keepRequestsOnPlaylistLoad = Bind("2. Requests", "Keep on playlist change", true,
-            "When you load a different playlist, add the tracks still waiting in the request queue to the end of the new one, so the queue keeps working.");
+            "Carry waiting requests over when you load a different playlist.");
         preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,
-            "Download a requested workshop item (subscribing if the game's auto-subscribe setting is on) before adding its levels to the playlist. " +
-            "Avoids errors when an item is downloaded on demand as its level comes up. Disable to add levels immediately and let the game download them.");
+            "Download requested tracks before adding them to the playlist.");
 
         // 3. Limits
         maxRequestsPerUser = Bind("3. Limits", "Max requests per user", 0,
-            "How many requested tracks one user can have waiting in the queue at once (0 = unlimited). " +
-            "A slot frees up once the track is played, skipped or removed from the playlist.",
+            "How many tracks one user can have waiting at once (0 = unlimited).",
             new AcceptableValueRange<int>(0, 100));
         maxPackLimit = Bind("3. Limits", "Max tracks per pack", 5,
-            "The maximum number of tracks to import from a pack, picked at random unless \"Random pack selection\" is off.",
+            "Most tracks added from one pack.",
             new AcceptableValueRange<int>(1, 100), renamedFrom: ("1. General", "Maximum pack import"));
         packCountsAsOne = Bind("3. Limits", "Pack counts as one request", false,
-            "For the per-user limit, count a pack as a single request instead of one per track. " +
-            "Its slot frees up once all of its tracks are played, skipped or removed.");
+            "Count a whole pack as one request toward the per-user limit.");
         randomPackSelection = Bind("3. Limits", "Random pack selection", true,
-            "When a pack has more tracks than can be added, pick them at random. Disable to take them in the pack's own order, from the start.");
+            "Pick a pack's tracks at random; off takes them in order.");
 
-        // 4. Keys
-        keyQueueNext = Bind("4. Keys", "Queue next", KeyCode.Keypad5, "Key to press to queue the next request track.",
+        // 4. Keys (all unbound by default)
+        keyQueueNext = Bind("4. Keys", "Queue next", KeyCode.None, "Key to queue the next requested track.",
             renamedFrom: ("2. Keys", "queueNext"));
+        keySkipNext = Bind("4. Keys", "Skip next", KeyCode.None, "Key to skip the next requested track.");
+        keyResetQueue = Bind("4. Keys", "Reset queue", KeyCode.None, "Key to clear the request queue.");
+        keyStopAutoQueue = Bind("4. Keys", "Stop auto-queue", KeyCode.None, "Key to stop auto-queue, keeping the requests.");
+        keyToggleShuffle = Bind("4. Keys", "Toggle shuffle", KeyCode.None, "Key to toggle playlist shuffle.");
 
         // 9. Dev / Debug
-        debugEnabled = Bind("9. Dev / Debug", "Debug Logs", false, "Provides extra output in logs for troubleshooting.");
+        debugEnabled = Bind("9. Dev / Debug", "Debug Logs", false, "Extra log output for troubleshooting.");
     }
 
     // Config.Bind with a wrapped tooltip, carrying over the saved value of a renamed/moved setting.
@@ -218,14 +222,27 @@ public class Plugin : BaseUnityPlugin
     }
     
     
+    private static bool KeyPressed(ConfigEntry<KeyCode> key)
+    {
+        return key.Value != KeyCode.None && Input.GetKeyDown(key.Value);
+    }
+
     private void Update()
     {
         MainThread.Drain();
         Utilities.ProcessMessengerQueue();
 
-        if (Input.GetKeyDown(keyQueueNext.Value) && Utilities.CanControlPlaylist())
-        {
+        if (!Utilities.CanControlPlaylist())
+            return;
+        if (KeyPressed(keyQueueNext))
             Core.nextRequestQueue();
-        }
+        if (KeyPressed(keySkipNext))
+            Core.skipNextRequestQueue().Forget("Skip next request");
+        if (KeyPressed(keyResetQueue))
+            Core.resetRequestQueue();
+        if (KeyPressed(keyStopAutoQueue))
+            Core.stopAutoQueue();
+        if (KeyPressed(keyToggleShuffle))
+            Core.toggleShuffle().Forget("Toggle shuffle");
     }
 }
