@@ -34,6 +34,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> keepRequestsOnPlaylistLoad;
     public ConfigEntry<bool> preDownloadEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
+    public ConfigEntry<bool> autoQueueStayOn;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
     public static ConfigEntry<KeyCode> keySkipNext { get; private set; }
@@ -112,6 +113,8 @@ public class Plugin : BaseUnityPlugin
         // 2. Requests
         autoQueueEnabled = Bind("2. Requests", "Auto-queue", true,
             "After you queue next once, keep queuing requests until the queue is empty.");
+        autoQueueStayOn = Bind("2. Requests", "Auto-queue stays on", false,
+            "Keep auto-queue on after the queue empties, so new requests are queued without pressing next.");
         keepRequestsOnPlaylistLoad = Bind("2. Requests", "Keep on playlist change", true,
             "Carry waiting requests over when you load a different playlist.");
         preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,

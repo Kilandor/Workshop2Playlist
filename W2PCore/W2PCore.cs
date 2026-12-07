@@ -271,6 +271,7 @@ public class W2PCore
                     // (With shuffle, W2P already lined up a non-request when the level started.)
                     if (autoQueuePaused && !ZeepkistNetwork.CurrentLobby.PlaylistRandom)
                         keepRequestsWaiting();
+                    onRequestAdded();
                     if (user != "" && rewardId != "" && redemptionId != "")
                     {
                         argsObj["status"] = true;
@@ -388,6 +389,13 @@ public class W2PCore
             return;
 
         autoQueueActive = true;
+        autoQueueWaiting = false;
+        captureResumePoint();
+    }
+
+    // Remembers the playlist track to go back to once the requests are done (shuffle off).
+    private void captureResumePoint()
+    {
         resumeUid = null;
         resumeIndex = -1;
 
@@ -421,6 +429,12 @@ public class W2PCore
     // Queues the first request as next; drops requests no longer in the playlist.
     private void autoQueueNext()
     {
+        // Was waiting for requests ("stays on"): a new one came in, so remember where the playlist is.
+        if (autoQueueWaiting && requestQueue.Count > 0)
+        {
+            autoQueueWaiting = false;
+            captureResumePoint();
+        }
         while (requestQueue.Count > 0)
         {
             RequestQueue request = requestQueue.First();
@@ -435,7 +449,55 @@ public class W2PCore
             requestQueue.RemoveAt(0);
             updateRequestQueueCount();
         }
-        finishAutoQueue();
+        if (Plugin.Instance.autoQueueStayOn.Value)
+            waitForRequests();
+        else
+            finishAutoQueue();
+    }
+
+    // "Stays on": the queue is empty, so resume the playlist but keep auto-queue on; the next
+    // request that comes in is queued without pressing next.
+    private bool autoQueueWaiting;
+    private void waitForRequests()
+    {
+        if (autoQueueWaiting)
+            return;
+        autoQueueWaiting = true;
+        int index = takeResumeIndex();
+        if (index >= 0)
+            setNextLevel(index);
+        string resume = index >= 0 ? $", resuming at {ZeepkistNetwork.CurrentLobby.Playlist[index].Name}" : "";
+        Utilities.Log($"Requested tracks done; auto-queue waiting for new requests{resume}.", Utilities.LogLevel.Info);
+    }
+
+    // A request was just added: if auto-queue is waiting for one, queue it now, unless the host
+    // already picked the next level this round (then it's queued when the next level starts).
+    private void onRequestAdded()
+    {
+        if (!autoQueueActive || !autoQueueWaiting || autoQueuePaused || !Utilities.CanControlPlaylist())
+            return;
+        if (hostPickedThisRound)
+        {
+            Utilities.Log("New request; host picked the next level this round, so it's queued when the next level starts.", Utilities.LogLevel.Info);
+            return;
+        }
+        autoQueueNext();
+    }
+
+    // The resume index (shuffle off), or -1; clears the saved resume point.
+    private int takeResumeIndex()
+    {
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int index = -1;
+        if (!lobby.PlaylistRandom && lobby.Playlist.Count > 0)
+        {
+            index = resumeUid != null ? lobby.Playlist.FindIndex(l => l.UID == resumeUid) : -1;
+            if (index < 0 && resumeIndex >= 0)
+                index = Math.Min(resumeIndex, lobby.Playlist.Count - 1);
+        }
+        resumeUid = null;
+        resumeIndex = -1;
+        return index;
     }
 
     /// <summary>
@@ -520,18 +582,11 @@ public class W2PCore
         if (!autoQueueActive)
             return;
         autoQueueActive = false;
+        autoQueueWaiting = false;
         desiredNextUid = null;
 
         var lobby = ZeepkistNetwork.CurrentLobby;
-        int index = -1;
-        if (!lobby.PlaylistRandom && lobby.Playlist.Count > 0)
-        {
-            index = resumeUid != null ? lobby.Playlist.FindIndex(l => l.UID == resumeUid) : -1;
-            if (index < 0 && resumeIndex >= 0)
-                index = Math.Min(resumeIndex, lobby.Playlist.Count - 1);
-        }
-        resumeUid = null;
-        resumeIndex = -1;
+        int index = takeResumeIndex();
 
         if (paused)
         {
@@ -655,6 +710,8 @@ public class W2PCore
     // next level than the one W2P lined up, the host's choice wins: W2P drops its own for this round
     // (including a change still waiting to be sent) and picks up again when the next level starts.
     private bool relineAfterAccept;
+    // The host accepted the playlist menu with their own next level this round.
+    private bool hostPickedThisRound;
 
     internal void onHostAcceptedPlaylist()
     {
@@ -665,12 +722,17 @@ public class W2PCore
                 autoQueueNext();
             return;
         }
-        if (desiredNextUid == null)
-            return;
         var lobby = ZeepkistNetwork.CurrentLobby;
         int next = lobby.NextPlaylistIndex;
+        if (desiredNextUid == null)
+        {
+            // Nothing lined up by W2P: treat the accept as the host's pick for this round.
+            hostPickedThisRound = true;
+            return;
+        }
         if (next >= 0 && next < lobby.Playlist.Count && lobby.Playlist[next].UID == desiredNextUid)
             return;
+        hostPickedThisRound = true;
         string name = next >= 0 && next < lobby.Playlist.Count ? lobby.Playlist[next].Name : $"index {next}";
         Utilities.Log($"Host chose {name} as next; W2P won't change it this round.", Utilities.LogLevel.Info);
         desiredNextUid = null;
@@ -700,6 +762,7 @@ public class W2PCore
         // A new level started, so the level W2P wanted next has been used (or replaced).
         desiredNextUid = null;
         relineAfterAccept = false;
+        hostPickedThisRound = false;
 
         if((requestQueue.Count == 0 && !autoQueueActive) || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
