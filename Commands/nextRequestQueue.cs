@@ -1,4 +1,3 @@
-using ZeepSDK.Chat;
 using ZeepSDK.ChatCommands;
 
 namespace Workshop2Playlist.Commands;
@@ -12,7 +11,7 @@ internal class NextRequestQueue : ILocalChatCommand
     {
         if (!Utilities.CanControlPlaylist())
         {
-            ChatApi.AddLocalMessage("W2P: you must be hosting an online lobby with the mod enabled.");
+            Utilities.SendLocalChatMessage("You must be hosting an online lobby with the mod enabled.");
             return;
         }
         Plugin.Core.nextRequestQueue();

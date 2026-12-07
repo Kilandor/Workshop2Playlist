@@ -1,12 +1,36 @@
 using System.Collections.Generic;
 using ZeepkistClient;
 using UnityEngine;
+using ZeepSDK.Chat;
 using ZeepSDK.Messaging;
 
 namespace Workshop2Playlist;
 public partial class Utilities
 {
     public static ITaggedMessenger messenger = MessengerApi.CreateTaggedMessenger("W2P");
+    public const string chatPrefix = "W2P";
+
+    //quickly format chat messages
+    public static Dictionary<string, string> FormatChatMessage(string prefix, string message,
+        bool prefixBrackets = true, string prefixColor = "#18a81e", string messageColor = "#FFC531")
+    {
+        if (prefixBrackets)
+            prefix = "[<color=" + prefixColor + ">" + prefix + "</color>]";
+        else
+            prefix = "<color=" + prefixColor + ">" + prefix + "</color>";
+        return new Dictionary<string, string>
+        {
+            { "prefix", prefix },
+            { "message", "<color=" + messageColor + ">" + message + "</color>" }
+        };
+    }
+
+    //Local (only you) chat message in the standard prefix/message style
+    public static void SendLocalChatMessage(string message)
+    {
+        var formatted = FormatChatMessage(chatPrefix, message);
+        ChatApi.AddLocalMessage(formatted["prefix"] + " " + formatted["message"]);
+    }
     
     //Check to see if we are the host
     public static bool IsOnlineHost()
