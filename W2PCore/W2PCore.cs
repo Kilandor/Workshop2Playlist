@@ -514,7 +514,8 @@ public class W2PCore
             return;
         autoQueueWaiting = true;
         int index = takeResumeIndex();
-        if (keepNext)
+        // Keep the next level as it is when asked, or when the host picked it this round.
+        if (keepNext || hostPickedThisRound)
             index = -1;
         if (index >= 0)
             setNextLevel(index);
@@ -673,7 +674,8 @@ public class W2PCore
             if (index < 0 || isWaitingRequest(index))
                 index = pausedNextIndex();
         }
-        if (keepNext)
+        // Keep the next level as it is when asked, or when the host picked it this round.
+        if (keepNext || hostPickedThisRound)
             index = -1;
 
         if (index >= 0)
