@@ -1,4 +1,3 @@
-using ZeepSDK.Chat;
 using ZeepSDK.ChatCommands;
 
 namespace Workshop2Playlist.Commands;
@@ -10,6 +9,11 @@ internal class ToggleShuffle : ILocalChatCommand
     public string Description => "Toggles the playlist shuffle setting.";
     public void Handle(string arguments)
     {
-        Plugin.Core.toggleShuffle();
+        if (!Utilities.CanControlPlaylist())
+        {
+            Utilities.SendLocalChatMessage("You must be hosting an online lobby with the mod enabled.");
+            return;
+        }
+        Plugin.Core.toggleShuffle().Forget("Toggle shuffle");
     }
 }

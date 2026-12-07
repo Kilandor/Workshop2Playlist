@@ -38,7 +38,7 @@ public class ZuaFunctions
             
             Utilities.Log("Zua Adding workshop item "+workshopUrl, Utilities.LogLevel.Info);
 
-            Plugin.Core.addWorkshopItem(workshopUrl);
+            Plugin.Core.queueWorkshopItem(workshopUrl);
 
         }
     }

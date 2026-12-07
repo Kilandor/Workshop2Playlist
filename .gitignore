@@ -366,3 +366,6 @@ FodyWeavers.xsd
 logo.png
 
 logo.pxz
+
+# Local backend test files
+Backend/

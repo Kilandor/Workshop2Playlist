@@ -1,4 +1,5 @@
 ﻿using System;
+using ZeepkistClient;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -27,27 +28,40 @@ public class Plugin : BaseUnityPlugin
     
     public ConfigEntry<float> messengerDuration;
     public ConfigEntry<int> maxPackLimit;
+    public ConfigEntry<int> maxRequestsPerUser;
+    public ConfigEntry<bool> packCountsAsOne;
+    public ConfigEntry<bool> randomPackSelection;
+    public ConfigEntry<bool> keepRequestsOnPlaylistLoad;
+    public ConfigEntry<bool> preDownloadEnabled;
+    public ConfigEntry<bool> autoQueueEnabled;
+    public ConfigEntry<bool> autoQueueStayOn;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
+    public static ConfigEntry<KeyCode> keySkipNext { get; private set; }
+    public static ConfigEntry<KeyCode> keyResetQueue { get; private set; }
+    public static ConfigEntry<KeyCode> keyPauseRequests { get; private set; }
+    public static ConfigEntry<KeyCode> keyToggleShuffle { get; private set; }
     
 
     private void Awake()
     {
-        harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
-        harmony.PatchAll();
-        
         Instance = this;
         Core = new W2PCore();
         baseLogger = Logger;
         ConfigSetup();
+
+        harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
+        harmony.PatchAll();
         
         //Register Chat Commands
         ChatCommandApi.RegisterLocalChatCommand<ResetRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<SkipNextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<NextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<ToggleShuffle>();
+        ChatCommandApi.RegisterLocalChatCommand<PauseRequests>();
         
         RacingApi.LevelLoaded += Core.levelLoaded;
+        ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
         //Register Events
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction += OnStreamerbotUDPEvent;
         
@@ -59,26 +73,107 @@ public class Plugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        RacingApi.LevelLoaded -= Core.levelLoaded;
+        ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
+        ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
         harmony?.UnpatchSelf();
         harmony = null;
     }
     
+    // ZeepSDK's settings tooltip doesn't wrap, so long descriptions run off screen: break them into lines.
+    private static string Tooltip(string text, int width = 70)
+    {
+        var lines = new System.Collections.Generic.List<string>();
+        var line = new System.Text.StringBuilder();
+        foreach (string word in text.Split(' '))
+        {
+            if (line.Length > 0 && line.Length + 1 + word.Length > width)
+            {
+                lines.Add(line.ToString());
+                line.Clear();
+            }
+            if (line.Length > 0)
+                line.Append(' ');
+            line.Append(word);
+        }
+        if (line.Length > 0)
+            lines.Add(line.ToString());
+        return string.Join("\n", lines);
+    }
+
+    // The settings window sorts entries alphabetically within a section, so names are picked
+    // to read in a sensible order ("Enabled" first in General).
     private void ConfigSetup()
     {
-        modEnabled = Config.Bind("1. General", "Plugin Enabled", true, "Is the plugin currently enabled?");
-        messengerDuration = Config.Bind("1. General", "Messenger duration", 5f, "How long the message shows up for.");
-        maxPackLimit = Config.Bind("1. General", "Maximum pack import", 5,
-            "The maximum number of tracks from a pack to import, will picked randomly.");
-        
-        keyQueueNext = Config.Bind("2. Keys", "queueNext", KeyCode.Keypad5, "Key to press to queue the next reqeust track.");
-        
-        debugEnabled = Config.Bind("9. Dev / Debug", "Debug Logs", false, "Provides extra output in logs for troubleshooting.");
-        
+        // 1. General
+        modEnabled = Bind("1. General", "Enabled", true, "Turn the mod on or off.",
+            renamedFrom: ("1. General", "Plugin Enabled"));
+        messengerDuration = Bind("1. General", "Messenger duration", 5f, "How long on-screen messages stay up, in seconds.");
+
+        // 2. Requests
+        autoQueueEnabled = Bind("2. Requests", "Auto-queue", true,
+            "After you queue next once, keep queuing requests until the queue is empty.");
+        autoQueueStayOn = Bind("2. Requests", "Auto-queue stays on", false,
+            "Keep auto-queue on after the queue empties, so new requests are queued without pressing next.");
+        keepRequestsOnPlaylistLoad = Bind("2. Requests", "Keep on playlist change", true,
+            "Carry waiting requests over when you load a different playlist.");
+        preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,
+            "Download requested tracks before adding them to the playlist.");
+
+        // 3. Limits
+        maxRequestsPerUser = Bind("3. Limits", "Max requests per user", 0,
+            "How many tracks one user can have waiting at once (0 = unlimited).",
+            new AcceptableValueRange<int>(0, 100));
+        maxPackLimit = Bind("3. Limits", "Max tracks per pack", 5,
+            "Most tracks added from one pack.",
+            new AcceptableValueRange<int>(1, 100), renamedFrom: ("1. General", "Maximum pack import"));
+        packCountsAsOne = Bind("3. Limits", "Pack counts as one request", false,
+            "Count a whole pack as one request toward the per-user limit.");
+        randomPackSelection = Bind("3. Limits", "Random pack selection", true,
+            "Pick a pack's tracks at random; off takes them in order.");
+
+        // 4. Keys (all unbound by default)
+        keyQueueNext = Bind("4. Keys", "Queue next", KeyCode.None, "Key to queue the next requested track.",
+            renamedFrom: ("2. Keys", "queueNext"));
+        keySkipNext = Bind("4. Keys", "Skip next", KeyCode.None, "Key to skip the next requested track.");
+        keyResetQueue = Bind("4. Keys", "Reset queue", KeyCode.None, "Key to clear the request queue.");
+        keyPauseRequests = Bind("4. Keys", "Pause requests", KeyCode.None, "Key to pause requests, keeping them queued.");
+        keyToggleShuffle = Bind("4. Keys", "Toggle shuffle", KeyCode.None, "Key to toggle playlist shuffle.");
+
+        // 9. Dev / Debug
+        debugEnabled = Bind("9. Dev / Debug", "Debug Logs", false, "Extra log output for troubleshooting.");
+    }
+
+    // Config.Bind with a wrapped tooltip, carrying over the saved value of a renamed/moved setting.
+    private ConfigEntry<T> Bind<T>(string section, string key, T defaultValue, string description,
+        AcceptableValueBase acceptableValues = null, (string section, string key)? renamedFrom = null)
+    {
+        var entry = Config.Bind(section, key, defaultValue, new ConfigDescription(Tooltip(description), acceptableValues));
+        if (renamedFrom.HasValue)
+        {
+            // Settings not bound under their old name are kept by BepInEx as orphaned entries.
+            var orphans = HarmonyLib.Traverse.Create(Config).Property("OrphanedEntries")
+                .GetValue<System.Collections.Generic.Dictionary<ConfigDefinition, string>>();
+            var oldDefinition = new ConfigDefinition(renamedFrom.Value.section, renamedFrom.Value.key);
+            if (orphans != null && orphans.TryGetValue(oldDefinition, out string oldValue))
+            {
+                entry.SetSerializedValue(oldValue);
+                orphans.Remove(oldDefinition);
+                Config.Save();
+            }
+        }
+        return entry;
     }
     
+    // Raised on ZtreamerBot's UDP listener thread; hand off to the main thread.
     public static void OnStreamerbotUDPEvent(string json)
     {
-        if (!Utilities.IsOnlineHost() || !Plugin.Instance.modEnabled.Value)
+        MainThread.Run(() => HandleStreamerbotMessage(json));
+    }
+
+    private static void HandleStreamerbotMessage(string json)
+    {
+        if (!Utilities.CanControlPlaylist())
             return;
     
         Utilities.Log($"Received StreamerBot message: {json}", Utilities.LogLevel.Debug);
@@ -88,7 +183,7 @@ public class Plugin : BaseUnityPlugin
             Utilities.Log($"Payload: {parsed}", Utilities.LogLevel.Debug);
 
             string payloadType   = parsed["type"]?.ToString();
-            string payloadAction = parsed["action"].ToString();
+            string payloadAction = parsed["action"]?.ToString();
             string payloadValue  = parsed["value"]?.ToString();
             
             // Extract user-related fields for error handling
@@ -103,35 +198,57 @@ public class Plugin : BaseUnityPlugin
                 switch (payloadAction)
                 {
                     case "addWorkshopItem":
-                        Core.addWorkshopItem(payloadValue, payloadUser, payloadRewardId, payloadRedemptionId);
+                        Core.queueWorkshopItem(payloadValue, payloadUser, payloadRewardId, payloadRedemptionId);
                         break;
                     case "queueNext":
                         Core.nextRequestQueue();
                         break;
                     case "queueSkipNext":
-                        Core.skipNextRequestQueue();
+                        Core.skipNextRequestQueue().Forget("Skip next request");
                         break;
                     case "queueReset":
                         Core.resetRequestQueue();
                         break;
+                    case "pauseRequests":
+                        Core.pauseRequests();
+                        break;
                     case "toggleShuffle":
-                        Core.toggleShuffle();
+                        Core.toggleShuffle().Forget("Toggle shuffle");
+                        break;
+                    default:
+                        Utilities.Log($"Unknown or missing action '{payloadAction}' in StreamerBot message.", Utilities.LogLevel.Warning);
                         break;
                 }
             }
         }
         catch (Exception ex)
         {
-            Utilities.Log($"Failed to parse JSON: {ex.Message}", Utilities.LogLevel.Error);
+            Utilities.Log($"Failed to handle StreamerBot message: {ex}", Utilities.LogLevel.Error);
         }
     }
     
     
+    private static bool KeyPressed(ConfigEntry<KeyCode> key)
+    {
+        return key.Value != KeyCode.None && Input.GetKeyDown(key.Value);
+    }
+
     private void Update()
     {
-        if (Input.GetKeyDown(keyQueueNext.Value))
-        {
+        MainThread.Drain();
+        Utilities.ProcessMessengerQueue();
+
+        if (!Utilities.CanControlPlaylist())
+            return;
+        if (KeyPressed(keyQueueNext))
             Core.nextRequestQueue();
-        }
+        if (KeyPressed(keySkipNext))
+            Core.skipNextRequestQueue().Forget("Skip next request");
+        if (KeyPressed(keyResetQueue))
+            Core.resetRequestQueue();
+        if (KeyPressed(keyPauseRequests))
+            Core.pauseRequests();
+        if (KeyPressed(keyToggleShuffle))
+            Core.toggleShuffle().Forget("Toggle shuffle");
     }
 }

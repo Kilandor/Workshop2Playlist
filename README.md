@@ -12,9 +12,14 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks_2.png)
 - Integration with Ztreamer to allow for automatic redeems with channel points or commands. This is utilized through Streamerbot
 - Integration with Zua for in game commands for submission
-- Configure the maximum number of tracks to import from packs, then they are randomly selected
+- Configure the maximum number of tracks to import from packs; they are picked at random, or in pack order with "Random pack selection" off
 - Prevent duplicate tracks
-- Queue the next requested track with a button in-game, Stream Deck, or streamer.bot action.
+- Optional per-user request limit (unlimited by default): how many requested tracks one viewer can have waiting at once. A slot frees up when the track is played, skipped or removed; requests over the limit are refunded. Packs count one per track, or as a single request with the "Pack counts as one request" option
+- Requests are processed one at a time in the order they were redeemed; failed or duplicate redemptions are reported back to Streamer.bot so they can be refunded
+- Queue the next requested track with a key in-game, Stream Deck, or streamer.bot action. Every command can also be bound to a key in the mod settings (all unbound by default).
+- Auto-queue (on by default): after queuing next once, each following request is queued automatically until the queue is empty; with shuffle off the playlist then resumes at the track that was coming up before. Picking a next level yourself in the playlist menu always wins for that round. With "Auto-queue stays on" (off by default), auto-queue keeps running after the queue empties and queues new requests as they come in, until you pause or reset.
+- Keep on playlist change (on by default): loading a different playlist adds the tracks still waiting in the request queue to the end of the new one. Removing a requested track from the playlist menu also removes it from the request queue.
+- Pre-download (on by default): requested workshop items are downloaded before being added to the playlist.
 
 ## Updating to a new version
 If upgrading from 1.1.0 or earlier, you will need to follow steps **4-7**
@@ -58,7 +63,10 @@ Also without a mod such as **ChatUtils** the URL would have to be manually typed
 The ZUA function for this is **Workshop2Playlist.AddWorkshopItem(url)** this currently provides no response as the backend request has to operate asynchronous.
 
 ## Commands
-- **/w2p reset** - This command clears the reset queue, and resets the information with next queue button, also for Streamer.bot and Stream Deck. This should only need to be used if you have loaded a new playlist but had requests remaining.
+These commands (and their keys) only work while you are hosting an online lobby with the mod enabled.
+- **/w2p reset** - This command clears the request queue, and resets the information with next queue button, also for Streamer.bot and Stream Deck. This should only need to be used if you have loaded a new playlist but had requests remaining.
 - **/w2p skip**  - Skips the next request in the queue and removes it.
 - **/w2p next**  - Sets the next request in the queue to be played.
+- **/w2p shuffle** - Toggles the playlist shuffle setting.
+- **/w2p pause** - Pauses requests without clearing them (e.g. when stepping away), whether or not auto-queue is running. Waiting requests, and any that come in while paused, are skipped every round until next is used again. A request you pick yourself from the playlist menu still plays. Streamer.bot: send action **pauseRequests**.
  
