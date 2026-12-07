@@ -696,7 +696,12 @@ public class W2PCore
     private bool skipNextCooldown;
     public async Task skipNextRequestQueue()
     {
-        if (requestQueue.Count == 0 || skipNextCooldown)
+        if (requestQueue.Count == 0)
+        {
+            Utilities.sendMessenger("Requested tracks list is empty.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            return;
+        }
+        if (skipNextCooldown)
             return;
         
         skipNextCooldown = true;
