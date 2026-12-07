@@ -689,6 +689,8 @@ public class W2PCore
 
     private void setNextLevel(int index)
     {
+        // W2P is choosing the next level now, so it's no longer the host's pick.
+        hostPickedThisRound = false;
         desiredNextUid = ZeepkistNetwork.CurrentLobby.Playlist[index].UID;
         ZeepkistNetwork.CurrentLobby.NextPlaylistIndex = index;
         sendDesiredNextLevel();
@@ -973,13 +975,15 @@ public class W2PCore
     
     public void resetRequestQueue()
     {
+        // Cancel a next-level change still waiting for the send gap.
+        desiredNextUid = null;
+        // End auto-queue before clearing, so its resume fallback still knows which tracks were
+        // requests (its resume pick is set after the cancel above, so it still goes out).
+        finishAutoQueue();
         requestQueue.Clear();
         requestedUids.Clear();
         autoQueuePaused = false;
-        // Cancel a next-level change still waiting for the send gap.
-        desiredNextUid = null;
         updateRequestQueueCount();
-        finishAutoQueue();
         Utilities.sendMessenger("Request queue reset.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
     }
     
