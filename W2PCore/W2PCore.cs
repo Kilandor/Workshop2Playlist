@@ -609,6 +609,7 @@ public class W2PCore
             resyncAttempts++;
             MultiplayerApi.UpdateServerPlaylist();
             markPlaylistChanged(fromResync: true);
+            Utilities.Log($"Resent the playlist to the server (attempt {resyncAttempts}).", Utilities.LogLevel.Info);
         }));
     }
 
