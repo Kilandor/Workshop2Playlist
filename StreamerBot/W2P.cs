@@ -378,7 +378,7 @@ public class CPHInline
                 }
                 if (list.Count == 0)
                     lines.Append("No other rewards found. Create one in Platforms > Twitch > Channel Point Rewards first.\n");
-                lines.Append("\nLeave empty to go back.");
+                lines.Append("\nType 0 to go back.");
                 state["list"] = list;
                 prompt = lines.ToString();
                 break;
@@ -397,7 +397,7 @@ public class CPHInline
                 }
                 if (list.Count == 0)
                     lines.Append("No rewards are set up yet.\n");
-                lines.Append("\nLeave empty to go back.");
+                lines.Append("\nType 0 to go back.");
                 state["list"] = list;
                 prompt = lines.ToString();
                 break;
@@ -410,13 +410,13 @@ public class CPHInline
                 JToken current = reward[setting.Key];
                 bool isSet = current != null && current.Type != JTokenType.Null;
                 title = "W2P setup: " + RewardTitle(rewardId, reward);
-                prompt = setting.Question + "\n\nyes / no / default (use the mod's setting)";
+                prompt = setting.Question + "\n\nyes / no / default (use the mod's setting)\nType 0 to go back without changing it.";
                 answer = !isSet ? "default" : ((bool)current ? "yes" : "no");
                 break;
             }
             case "button":
                 prompt = "Stream Deck button id that shows the number of waiting requests.\n\n"
-                         + "Leave empty to not update a Stream Deck button.";
+                         + "Type none to not update a Stream Deck button.\nType 0 to go back without changing it.";
                 answer = (string)config["streamDeckButton"] ?? "";
                 break;
             default:
@@ -435,7 +435,7 @@ public class CPHInline
                 lines.Append("3. Remove a reward\n");
                 lines.Append("4. Switch to ").Append((string)config["rewardMethod"] == "pause" ? "disabling" : "pausing").Append(" rewards when requests are off\n");
                 lines.Append("5. Stream Deck queue count button\n");
-                lines.Append("6. Done\n\nType a number.");
+                lines.Append("6. Done\n\nType a number. Cancel also closes setup.");
                 prompt = lines.ToString();
                 break;
             }
@@ -462,6 +462,17 @@ public class CPHInline
         string step = (string)state["step"] ?? "menu";
         string input = Arg("w2pInput").Trim();
         string next = "menu";
+
+        // Streamer.bot's input dialog treats an empty answer like Cancel, so "0" is the way back.
+        // From a list or a setting it returns to the menu without changing anything.
+        if (input == "0" && step != "menu")
+        {
+            state["step"] = "menu";
+            SaveSetupState(state);
+            CPH.SetGlobalVar(SetupContinueVar, true, false);
+            CPH.RunAction(SetupAction, false);
+            return true;
+        }
 
         switch (step)
         {
@@ -519,15 +530,11 @@ public class CPHInline
                         next = "setting"; // not understood: ask again
                         break;
                     }
-                    // Empty keeps the current value; only "default" clears it.
-                    if (input != "")
-                    {
-                        if (value == null)
-                            reward.Remove(setting.Key);
-                        else
-                            reward[setting.Key] = value.Value;
-                        SaveConfig(config);
-                    }
+                    if (value == null)
+                        reward.Remove(setting.Key);
+                    else
+                        reward[setting.Key] = value.Value;
+                    SaveConfig(config);
                 }
                 if (reward != null && index + 1 < RewardSettings.Length)
                 {
@@ -537,7 +544,7 @@ public class CPHInline
                 break;
             }
             case "button":
-                config["streamDeckButton"] = input;
+                config["streamDeckButton"] = input.ToLowerInvariant() == "none" ? "" : input;
                 SaveConfig(config);
                 break;
         }
@@ -595,9 +602,9 @@ public class CPHInline
     {
         switch (input.ToLowerInvariant())
         {
-            case "yes": case "y": case "true": case "1": case "on":
+            case "yes": case "y": case "true": case "on":
                 return true;
-            case "no": case "n": case "false": case "0": case "off":
+            case "no": case "n": case "false": case "off":
                 return false;
             default:
                 return null;
@@ -607,7 +614,7 @@ public class CPHInline
     private static bool IsDefault(string input)
     {
         string value = input.ToLowerInvariant();
-        return value == "" || value == "default" || value == "d";
+        return value == "default" || value == "d";
     }
 
     private static string SettingsSummary(JObject reward)
