@@ -91,7 +91,15 @@ function sendJson(string $status, $data, int $statusCode, ?string $source = null
     if ($source !== null) {
         $out['source'] = $source;
     }
-    echo json_encode($out);
+
+    // Level names and authors come from user files and may not be valid UTF-8
+    $json = json_encode($out, JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($json === false) {
+        writeLog('[ERROR] Could not encode response: ' . json_last_error_msg());
+        http_response_code(500);
+        $json = json_encode(['status' => 'error', 'code' => 500, 'message' => 'Could not encode response']);
+    }
+    echo $json;
 }
 
 function writeLog(string $message): void
@@ -131,7 +139,12 @@ function cachePut(string $workshopId, array $payload): void
     if (! is_dir($cachePath)) {
         @mkdir($cachePath, 0750, true);
     }
-    @file_put_contents("$cachePath/$workshopId.json", json_encode($payload), LOCK_EX);
+    $json = json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($json === false) {
+        writeLog("[WARN] Not caching workshop $workshopId: " . json_last_error_msg());
+        return;
+    }
+    @file_put_contents("$cachePath/$workshopId.json", $json, LOCK_EX);
 }
 
 // ---------------------------------------------------------------------------
@@ -172,14 +185,20 @@ function graphqlRequest(string $operationName, string $query, array $variables):
     ]);
 
     for ($attempt = 1; $attempt <= MAX_ATTEMPTS; $attempt++) {
+        // Every page and retry shares the request budget; leave ~3s to respond
+        $timeout = (int) min(GRAPHQL_TIMEOUT, floor(secondsLeft() - 3));
+        if ($timeout < 1) {
+            throw new RuntimeException('Request budget used up before GraphQL call');
+        }
+
         $ch = curl_init(GRAPHQL_ENDPOINT);
         $retryAfter = null;
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $body,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT        => GRAPHQL_TIMEOUT,
+            CURLOPT_CONNECTTIMEOUT => min(5, $timeout),
+            CURLOPT_TIMEOUT        => $timeout,
             CURLOPT_HTTPHEADER     => [
                 'Content-Type: application/json',
                 'Accept: application/json',
@@ -358,6 +377,8 @@ function fetchLevelsFromSteamCmd(string $workshopId, string $downloadPath, bool 
             if ($timeout < 5) {
                 throw new ServerBusyException('Not enough time left for another SteamCMD attempt');
             }
+            // Never parse files left behind by an earlier, interrupted download
+            removeTree($contentPath);
             $cmd = sprintf(
                 'timeout %d %s +force_install_dir %s +login anonymous +workshop_download_item %d %s +quit 2>&1',
                 $timeout,
