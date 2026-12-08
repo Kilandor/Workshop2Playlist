@@ -379,7 +379,7 @@ public class CPHInline
                 return null;
         }
         CPH.LogWarn("[W2P] Twitch didn't confirm reward " + rewardId + " is now " + (on ? "on" : pause ? "paused" : "disabled"));
-        return "Twitch didn't confirm the change";
+        return "Twitch didn't confirm the change; check Streamer.bot is still connected to Twitch (Platforms > Twitch > Accounts)";
     }
 
     // ---------------------------------------------------------------- setup
