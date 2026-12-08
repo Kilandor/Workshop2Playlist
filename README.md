@@ -10,6 +10,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Auto add track to the playlist from Steam Workshop links, or from [zeepki.st](https://zeepki.st) level links (`https://zeepki.st/level/<id>`) to request one track, including a single track out of a pack<br />
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks.png)
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks_2.png)
+- Request by name (on by default, "Search by name"): a request without a link searches [zeepki.st](https://zeepki.st) for the track. See [Requesting by name](#requesting-by-name)
 - Integration with Ztreamer to allow for automatic redeems with channel points or commands. This is utilized through Streamerbot
 - Integration with Zua for in game commands for submission
 - Configure the maximum number of tracks to import from packs; they are picked at random, or in pack order with "Random pack selection" off
@@ -38,6 +39,14 @@ The commands are disabled by the import, so enable the ones you use again.
 8. Simply use **!ttr** to enable it and try it out
 
 Viewers can type a Steam Workshop or zeepki.st link on its own or inside a sentence; the mod finds the link. A zeepki.st link adds just that one track, even when it's part of a pack. Invalid links, tracks that can't be found, duplicates, requests from a viewer who already has the most requests allowed waiting, and requests that arrive while you aren't hosting are refunded with a chat message saying why. A pack is added as long as the viewer has at least one request slot left: if it's trimmed to fit their remaining slots, the reward is still charged. A redeem the game doesn't answer (for example because it's closed) is refunded after 20 seconds.
+
+### Requesting by name
+Instead of a link, viewers can type:
+- a track name, e.g. `black hole sun`
+- a track name and its author, e.g. `black hole sun by kilandor`
+- an author, e.g. `by kilandor` (only useful when the author has one track)
+
+Case doesn't matter. An exact name (or author) wins over one that only contains the text, and the same track uploaded both on its own and in a pack counts once. If exactly one track matches it's added; if several match, the request is refunded and chat lists a few of them so the viewer can be more specific. Names and authors need at least 3 characters. Searches only find tracks [zeepki.st](https://zeepki.st) knows about.
 
 ### How it's built
 All of the Streamer.bot logic is one C# file, **[StreamerBot/W2P.cs](StreamerBot/W2P.cs)**, held by the **W2P Core** action. Every other action only calls one of its methods. The import string is built from **[StreamerBot/Workshop2Playlist.sb.json](StreamerBot/Workshop2Playlist.sb.json)** by **StreamerBot/Build-Export.ps1**, which can also decode an `.sb` file with `-Decode`.

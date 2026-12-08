@@ -44,10 +44,11 @@ public class CPHInline
         { "lobby", "@{user} The host left the lobby before your request was added.{refund}" },
         { "offline", "@{user} Track requests can't be added right now.{refund}" },
         { "noResponse", "@{user} The game didn't respond, so your request wasn't added.{refund}" },
-        { "invalid", "@{user} That doesn't look like a Steam Workshop or zeepki.st link. Please try again.{refund}" },
+        { "invalid", "@{user} Send a Steam Workshop or zeepki.st link, or a track name (add \"by <author>\" to narrow it down).{refund}" },
         { "notFound", "@{user} Couldn't find that track{id}.{refund}" },
+        { "ambiguous", "@{user} {matches} tracks match that, e.g. {examples}. Please be more specific: add \"by <author>\" or use a zeepki.st link.{refund}" },
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
-        { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a Steam Workshop or zeepki.st link." },
+        { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a Steam Workshop or zeepki.st link, or a track name." },
         { "requestsOff", "Track requests are now disabled." },
         { "rewardsFailed", "Couldn't turn {state} on Twitch: {details}" },
     };
@@ -201,6 +202,7 @@ public class CPHInline
                     { "w2pCount", 0 },
                     { "w2pWorkshopId", "" },
                     { "w2pId", "" },
+                    { "w2pQuery", "" },
                     { "w2pAuthorTime", "" },
                     { "w2pCreatedAt", "" },
                 });
@@ -337,6 +339,9 @@ public class CPHInline
                 { "author", FirstNonEmpty(Arg("author"), "unknown") },
                 { "count", count.ToString() },
                 { "id", requestedId != "" ? " (ID " + requestedId + ")" : "" },
+                { "query", Arg("query") },
+                { "matches", FirstNonEmpty(Arg("matches"), "Several") },
+                { "examples", Arg("examples") },
                 { "refund", refunded ? " You have been refunded." : "" },
             });
         }
@@ -352,6 +357,8 @@ public class CPHInline
             { "w2pCount", count },
             { "w2pWorkshopId", Arg("workshopId") },
             { "w2pId", requestedId },
+            // What the viewer searched for, when the request wasn't a link.
+            { "w2pQuery", Arg("query") },
             // Single tracks only: author medal time in seconds and the workshop upload date.
             { "w2pAuthorTime", Arg("authorTime") },
             { "w2pCreatedAt", Arg("createdAt") },

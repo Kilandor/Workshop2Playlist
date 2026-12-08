@@ -3,7 +3,9 @@
  * Zeepkist Workshop -> Playlist level lookup
  *
  * Request:  ?workshopUrl=<link>, where the link is a Steam Workshop item or a zeepki.st level
- *           (https://zeepki.st/level/<xxHash>).
+ *           (https://zeepki.st/level/<xxHash>), or
+ *           ?search=<text> to find one track by name, "<name> by <author>" or "by <author>"
+ *           (see searchLevels() for the matching rules).
  *
  * Primary source: ZeepCentraal GraphQL API (https://graphql.zeepki.st)
  * Fallback:       SteamCMD download + .zeeplevel parsing (Steam links only)
@@ -12,7 +14,8 @@
  * where source is "graphql" or "steamcmd", with "-cache" appended when served from cache.
  * AuthorTime is the author medal time in seconds, CreatedAt the workshop upload time (ISO 8601)
  * and Hash the level's zeepki.st id; all three are null when only SteamCMD knew the level.
- * Errors:   { status: "error", code, reason, message }, reason being "invalid", "notFound" or "error".
+ * Errors:   { status: "error", code, reason, message }, reason being "invalid", "notFound",
+ *           "ambiguous" (a search matched several tracks; adds "matches" and "examples") or "error".
  *
  * Server-specific settings live in config.php next to this file (see config.example.php).
  *
@@ -97,7 +100,7 @@ function sendError(string $message, int $statusCode, string $reason = 'error'): 
     sendJson('error', $message, $statusCode, null, $reason);
 }
 
-function sendJson(string $status, $data, int $statusCode, ?string $source = null, string $reason = 'error'): void
+function sendJson(string $status, $data, int $statusCode, ?string $source = null, string $reason = 'error', array $extra = []): void
 {
     http_response_code($statusCode);
     header('Content-Type: application/json; charset=utf-8');
@@ -106,6 +109,7 @@ function sendJson(string $status, $data, int $statusCode, ?string $source = null
     if ($status === 'error') {
         $out['reason']  = $reason;
         $out['message'] = $data;
+        $out += $extra;
     } else {
         $out['levels'] = $data;
     }
@@ -403,6 +407,197 @@ function handleLevelHash(string $hash): void
 }
 
 // ---------------------------------------------------------------------------
+// Search by name or author
+// ---------------------------------------------------------------------------
+
+const SEARCH_MIN_LENGTH = 3;   // characters, for the name and for the author
+const SEARCH_MAX_LENGTH = 100;
+const SEARCH_PAGE       = 50;  // level items looked at per search step
+
+const QUERY_SEARCH = <<<'GQL'
+query Workshop2Playlist_Search($filter: LevelItemFilter!, $first: Int!) {
+  levelItems(first: $first, filter: $filter, orderBy: [CREATED_AT_ASC, ID_ASC]) {
+    totalCount
+    nodes {
+      name
+      fileAuthor
+      level {
+        xxHash
+      }
+    }
+  }
+}
+GQL;
+
+class SearchResult
+{
+    /** @var string|null The level's xxHash when exactly one level matched */
+    public $hash = null;
+    /** @var int Levels matched (a lower bound when there were more than one page of items) */
+    public $matches = 0;
+    /** @var bool $matches is a lower bound */
+    public $more = false;
+    /** @var string[] Up to three "Name by Author" examples when several matched */
+    public $examples = [];
+}
+
+/**
+ * Splits what the viewer typed into a name and an author:
+ *   "<name> by <author>"  name and author (the last " by " splits, so names may contain "by")
+ *   "by <author>"         author only
+ *   "<name>"              name only
+ * Returns [name|null, author|null].
+ */
+function parseSearch(string $text): array
+{
+    if (preg_match('/^by\s+(.+)$/iu', $text, $m)) {
+        return [null, $m[1]];
+    }
+    if (preg_match('/^(.+)\s+by\s+(.+)$/iu', $text, $m)) {
+        return [$m[1], $m[2]];
+    }
+    return [$text, null];
+}
+
+/**
+ * Finds the one track a search means. Matching rules:
+ * - Only tracks ZeepCentraal knows, not deleted. Case is ignored.
+ * - Steps, most exact first; the first step that matches anything decides:
+ *     1. name equal (and author equal)
+ *     2. with an author: name equal and author containing the text
+ *     3. name containing the text (and author equal)
+ *     4. name containing the text (and author containing the text)
+ *   Author only: author equal, then author containing the text.
+ * - The same level uploaded in several workshop items (a single and a pack) counts once.
+ * - "<name> by <author>" that matches nothing is tried once more as a plain name, for track
+ *   names that contain " by ".
+ * Exactly one level is a match; more than one is ambiguous and the viewer is asked to be
+ * more specific. Throws on API failure.
+ */
+function searchLevels(string $text): SearchResult
+{
+    [$name, $author] = parseSearch($text);
+    $result = searchSteps($name, $author);
+    if ($result->matches === 0 && $name !== null && $author !== null) {
+        $result = searchSteps($text, null);
+    }
+    return $result;
+}
+
+function searchSteps(?string $name, ?string $author): SearchResult
+{
+    $steps = [];
+    if ($name === null) {
+        $steps[] = [null, ['equalToInsensitive' => $author]];
+        $steps[] = [null, ['includesInsensitive' => $author]];
+    } elseif ($author === null) {
+        $steps[] = [['equalToInsensitive' => $name], null];
+        $steps[] = [['includesInsensitive' => $name], null];
+    } else {
+        $steps[] = [['equalToInsensitive' => $name], ['equalToInsensitive' => $author]];
+        $steps[] = [['equalToInsensitive' => $name], ['includesInsensitive' => $author]];
+        $steps[] = [['includesInsensitive' => $name], ['equalToInsensitive' => $author]];
+        $steps[] = [['includesInsensitive' => $name], ['includesInsensitive' => $author]];
+    }
+
+    foreach ($steps as [$nameFilter, $authorFilter]) {
+        $filter = ['deleted' => ['equalTo' => false]];
+        if ($nameFilter !== null) {
+            $filter['name'] = $nameFilter;
+        }
+        if ($authorFilter !== null) {
+            $filter['fileAuthor'] = $authorFilter;
+        }
+        $data = graphqlRequest('Workshop2Playlist_Search', QUERY_SEARCH, [
+            'filter' => $filter,
+            'first'  => SEARCH_PAGE,
+        ]);
+        $conn = $data['levelItems'] ?? null;
+        if (! is_array($conn)) {
+            throw new RuntimeException('GraphQL response missing levelItems');
+        }
+
+        $levels = []; // xxHash => "Name by Author"
+        foreach ($conn['nodes'] as $node) {
+            $hash = $node['level']['xxHash'] ?? '';
+            if ($hash !== '' && ! isset($levels[$hash])) {
+                $levels[$hash] = $node['name'] . ' by ' . (($node['fileAuthor'] ?? '') !== '' ? $node['fileAuthor'] : 'Unknown');
+            }
+        }
+        if (! $levels) {
+            continue;
+        }
+
+        $result          = new SearchResult();
+        $result->matches = count($levels);
+        $result->more    = (int) ($conn['totalCount'] ?? 0) > count($conn['nodes']);
+        if ($result->matches === 1 && ! $result->more) {
+            $result->hash = (string) array_keys($levels)[0];
+        } else {
+            $result->examples = array_slice(array_values($levels), 0, 3);
+            // A single level on this page but more items beyond it: still ambiguous.
+            if ($result->matches === 1) {
+                $result->matches = 2;
+            }
+        }
+        return $result;
+    }
+    return new SearchResult();
+}
+
+/** Handles ?search=: finds one track and answers like a zeepki.st link for it. */
+function handleSearch(string $raw): void
+{
+    // One line, single spaces, a sane length.
+    $text = trim((string) preg_replace('/\s+/u', ' ', $raw));
+    if (function_exists('mb_substr')) {
+        $text = mb_substr($text, 0, SEARCH_MAX_LENGTH);
+    } else {
+        $text = substr($text, 0, SEARCH_MAX_LENGTH);
+    }
+    [$name, $author] = parseSearch($text);
+    $tooShort = function (?string $s): bool {
+        return $s !== null && (function_exists('mb_strlen') ? mb_strlen($s) : strlen($s)) < SEARCH_MIN_LENGTH;
+    };
+    if ($text === '' || $tooShort($name) || $tooShort($author)) {
+        writeLog('[INFO] Search too short: ' . oneLine($text));
+        sendError('Search for at least ' . SEARCH_MIN_LENGTH . ' characters of a track name or author', 400, 'invalid');
+        return;
+    }
+
+    $cacheKey = 'search-' . md5(function_exists('mb_strtolower') ? mb_strtolower($text) : strtolower($text));
+    $cached   = cacheGet($cacheKey);
+    $hash     = $cached['hash'] ?? null;
+    if ($hash === null) {
+        try {
+            $result = searchLevels($text);
+        } catch (Throwable $e) {
+            writeLog('[ERROR] GraphQL search failed for "' . oneLine($text) . '": ' . $e->getMessage());
+            sendError('Could not search for tracks, please try again later', 502);
+            return;
+        }
+        if ($result->matches === 0) {
+            writeLog('[INFO] Search found nothing: ' . oneLine($text));
+            sendError('No track found for "' . $text . '"', 404, 'notFound');
+            return;
+        }
+        if ($result->hash === null) {
+            $count = $result->matches . ($result->more ? '+' : '');
+            writeLog("[INFO] Search matched $count levels: " . oneLine($text));
+            sendJson('error', "$count tracks match \"$text\", please be more specific", 409, null, 'ambiguous', [
+                'matches'  => $count,
+                'examples' => $result->examples,
+            ]);
+            return;
+        }
+        $hash = $result->hash;
+        cachePut($cacheKey, ['hash' => $hash]);
+    }
+    writeLog('[INFO] Search "' . oneLine($text) . "\" matched level $hash");
+    handleLevelHash($hash);
+}
+
+// ---------------------------------------------------------------------------
 // Source 2: SteamCMD (fallback)
 // ---------------------------------------------------------------------------
 
@@ -557,6 +752,11 @@ function fetchLevelsFromSteamCmd(string $workshopId, string $downloadPath, bool 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
+
+if (isset($_GET['search'])) {
+    handleSearch((string) $_GET['search']);
+    exit;
+}
 
 $workshopUrl = (string) ($_GET['workshopUrl'] ?? '');
 

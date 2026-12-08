@@ -35,6 +35,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> preDownloadEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
     public ConfigEntry<bool> autoQueueStayOn;
+    public ConfigEntry<bool> searchRequestsEnabled;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
     public static ConfigEntry<KeyCode> keySkipNext { get; private set; }
@@ -122,6 +123,8 @@ public class Plugin : BaseUnityPlugin
             "Carry waiting requests over when you load a different playlist.");
         preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,
             "Download requested tracks before adding them to the playlist.");
+        searchRequestsEnabled = Bind("2. Requests", "Search by name", true,
+            "Requests without a link search for a track by name, \"name by author\" or \"by author\". Only a search that finds exactly one track is added; otherwise it's refunded.");
 
         // 3. Limits
         maxRequestsPerUser = Bind("3. Limits", "Max requests per user", 0,
