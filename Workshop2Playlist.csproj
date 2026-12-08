@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <Description>Workshop2Playlist</Description>
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <RestoreAdditionalProjectSources>
@@ -37,6 +37,12 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.2" PrivateAssets="all" />
   </ItemGroup>
     
+  <ItemGroup>
+    <!-- Streamer.bot code: compiled by Streamer.bot itself, packed into Examples\Workshop2Playlist.sb. -->
+    <Compile Remove="StreamerBot\**" />
+    <None Include="StreamerBot\**" />
+  </ItemGroup>
+
   <ItemGroup>
     <Reference Include="ZtreamerBot">
         <HintPath>..\ZtreamerBot\bin\Release\net472\ZtreamerBot.dll</HintPath>

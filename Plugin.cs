@@ -185,20 +185,17 @@ public class Plugin : BaseUnityPlugin
             string payloadType   = parsed["type"]?.ToString();
             string payloadAction = parsed["action"]?.ToString();
             string payloadValue  = parsed["value"]?.ToString();
-            
-            // Extract user-related fields for error handling
-            string payloadUser = parsed["user"]?.ToString();
-            string payloadRewardId = parsed["rewardId"]?.ToString();
-            string payloadRedemptionId = parsed["redemptionId"]?.ToString();
 
-        
             if (payloadType == "workshop2playlist")
             {
                 Utilities.Log($"Type: {payloadType} | Action: {payloadAction}", Utilities.LogLevel.Debug);
                 switch (payloadAction)
                 {
+                    // v2: value is whatever the viewer typed; the link is found here, not in Streamer.bot.
+                    case "addRequest":
+                    // v1: value is an already cleaned workshop URL.
                     case "addWorkshopItem":
-                        Core.queueWorkshopItem(payloadValue, payloadUser, payloadRewardId, payloadRedemptionId);
+                        Core.queueWorkshopItem(payloadValue, RequestInfo.FromStreamerbot(parsed));
                         break;
                     case "queueNext":
                         Core.nextRequestQueue();

@@ -22,23 +22,27 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Pre-download (on by default): requested workshop items are downloaded before being added to the playlist.
 
 ## Updating to a new version
-If upgrading from 1.1.0 or earlier, you will need to follow steps **4-7**
-Starting with version 1.2.0 you will no longer need to redo anything when updating Streamer.bot
-The commands will disable when updated, so you will need to enable them again if you want to use them.
+Re-import **[Workshop2Playlist.sb](Examples/Workshop2Playlist.sb)** and let it replace the existing actions. Your settings are kept: they are stored in the **w2p_config** global variable, which the import doesn't touch.
+The commands are disabled by the import, so enable the ones you use again.
 
+**Updating to 1.5.0:** the mod and the Streamer.bot import must be updated together. Your track request reward and the pause/disable choice carry over automatically. The 15 second gap between requests (**w2p_cooldown**) is gone: the mod handles requests one at a time itself.
 
 ## Streamer.bot Setup
 1. Import **[Workshop2Playlist.sb](Examples/Workshop2Playlist.sb)** this file can be found in examples. This will add the Actions and Commands.
-2. Goto Platforms > Twitch > **Channel Point Rewards**
-3. Create a new reward name doesn't matter, but leave the setting **Redemption Skips Queue** off, and **User Input Required** on.
-4. Right-click on the new reward and choose **Copy Reward ID**
-5. Goto Actions and click on **Setup W2P** then right-click on the **test trigger** and choose **Test Trigger**
-6. Input the reward ID you copied in step 4 and press ok
-7. Next choose between **pause** or **disable**, this effects how the reward is handled, pause keeps it enabled but prevents it being used, disable removes the reward till it's enabled again. 
-8. Now goto Servers/Clients > UDP Server set **Port** to **12334** Recommended to set **Auto Start** to on, or you will have to manually start it. 
-9. The default cooldown is 15 seconds this can be configured in **Global Variables** it is **w2p_cooldown** this value is in milliseconds (1000 = 1 second). If it doesn't show up you can goto Action > **Startup Disable Rewards** and run a test trigger it will create it. 
-10. Now go to Commands and enable the **!toggleTrackRequest** command. It's set to allow moderators, you can use **!toggleTrackRequest**, **!toggletrackrequest** or **!ttr**. Track requests are auto-disabled on start-up or on starting a stream. 
-11. Simply use **!ttr** to enable it and try it out
+2. Goto Platforms > Twitch > **Channel Point Rewards** and create the reward for track requests there (right-click > **Add**). Turn **User Input Required** on and leave **Redemption Skips Queue** off. The reward must be made in Streamer.bot, not on the Twitch dashboard, or refunds won't work.
+3. Goto Actions, click on **\*\* W2P Setup**, then right-click on the **Test** trigger and choose **Test Trigger**.
+4. Setup shows a menu. Choose **Add a reward**, type the number of your reward, then answer its settings (or keep the default to use the mod's settings). You can add more than one reward, each with its own settings.
+5. In the same menu you can choose whether rewards are **paused** or **disabled** while requests are off, and which Stream Deck button shows the number of waiting requests. Choose **Done** when finished.
+6. Now goto Servers/Clients > UDP Server set **Port** to **12334** Recommended to set **Auto Start** to on, or you will have to manually start it.
+7. Now go to Commands and enable the **!w2ptoggle** command. It's set to allow moderators, you can use **!w2ptoggle**, **!toggletrackrequest** or **!ttr**. Track requests are auto-disabled on start-up or on starting a stream.
+8. Simply use **!ttr** to enable it and try it out
+
+Viewers can type a workshop link on its own or inside a sentence; the mod finds the link. Invalid links, duplicates and requests over the per-user limit are refunded with a chat message saying why.
+
+### How it's built
+All of the Streamer.bot logic is one C# file, **[StreamerBot/W2P.cs](StreamerBot/W2P.cs)**, held by the **W2P Core** action. Every other action only calls one of its methods. The import string is built from **[StreamerBot/Workshop2Playlist.sb.json](StreamerBot/Workshop2Playlist.sb.json)** by **StreamerBot/Build-Export.ps1**, which can also decode an `.sb` file with `-Decode`.
+
+For your own alerts or overlays, the import adds custom triggers under **Custom > Workshop2Playlist**: **W2P Request Added**, **W2P Request Refused** and **W2P Queue Count**.
 
 ## Stream Deck Setup
 1. Use the [Elgato Marketplace](https://marketplace.elgato.com/product/streamerbot-5c942a07-4bf6-4207-a2f2-f8599c398f2a) to install the Streamer.bot plugin.

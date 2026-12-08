@@ -12,6 +12,9 @@ reviews:
     drafts: false
     ignore_title_keywords:
       - WIP
+  # Examples holds encoded Streamer.bot / Stream Deck exports that can't be reviewed as text.
+  path_filters:
+    - "!Examples/**"
   path_instructions:
     - path: "**/*.cs"
       instructions: >-

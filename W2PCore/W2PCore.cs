@@ -16,7 +16,8 @@ public class RequestQueue
 {
     public string name { get; set; }
     public string uid { get; set; }
-    // Who requested it ("" for requests without a user, e.g. Zua).
+    // Who requested it, as used for the per-user limit: the Twitch user id when known, else the
+    // name ("" for requests without a user, e.g. Zua).
     public string user { get; set; }
     // Tracks added by the same request (one pack) share this id.
     public int requestId { get; set; }
@@ -49,9 +50,15 @@ public class W2PCore
     /// </summary>
     public void queueWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "", bool? randomPack = null)
     {
+        queueWorkshopItem(workshopUrl, RequestInfo.Local(user, rewardId, redemptionId, randomPack));
+    }
+
+    /// <param name="workshopUrl">A workshop link, or text containing one (what the viewer typed).</param>
+    public void queueWorkshopItem(string workshopUrl, RequestInfo request)
+    {
         // Remember the lobby the request came in for; it's refunded if the host leaves it first.
         string lobbyId = ZeepkistNetwork.CurrentLobby?.ID;
-        pendingWorkshopRequests.Enqueue(() => addWorkshopItem(workshopUrl, user, rewardId, redemptionId, randomPack, lobbyId));
+        pendingWorkshopRequests.Enqueue(() => addWorkshopItem(workshopUrl, request, lobbyId));
         if (!processingWorkshopRequests)
             processWorkshopRequests().Forget("Process workshop requests");
     }
@@ -82,12 +89,14 @@ public class W2PCore
         }
     }
 
-    /// <param name="randomPack">Pick a pack's tracks at random when trimming it; null uses the config setting
-    /// (lets a request override it, e.g. per channel redeem).</param>
+    /// <param name="request">Who asked, and the per-request settings. Its RandomPack picks a pack's tracks at
+    /// random when trimming it; null uses the config setting (lets a request override it, e.g. per channel redeem).</param>
     /// <param name="lobbyId">The lobby the request was accepted in; null skips the lobby check.</param>
-    public async Task<bool> addWorkshopItem(string workshopUrl, string user = "", string rewardId = "", string redemptionId = "", bool? randomPack = null, string lobbyId = null)
+    public async Task<bool> addWorkshopItem(string workshopUrl, RequestInfo request, string lobbyId = null)
     {
-        bool randomTrim = randomPack ?? Plugin.Instance.randomPackSelection.Value;
+        request ??= RequestInfo.Local();
+        string user = request.User;
+        bool randomTrim = request.RandomPack ?? Plugin.Instance.randomPackSelection.Value;
         // Trims the pack to at most max tracks: random picks, or the first ones in pack order.
         void trimLevels(JArray list, int max)
         {
@@ -96,6 +105,8 @@ public class W2PCore
         }
 
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
+        // Accept the link anywhere in the text, in any of Steam's URL forms.
+        workshopUrl = RequestInfo.FindWorkshopUrl(workshopUrl) ?? workshopUrl?.Trim() ?? "";
         string requestWorkshopId = null;
         if (Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
             requestWorkshopId = HttpUtility.ParseQueryString(uri.Query)["id"];
@@ -103,9 +114,11 @@ public class W2PCore
         // Build payload for Streamer.bot
         var argsObj = new JObject
         {
+            ["v"] = 2,
             ["user"] = user,
-            ["rewardId"] = rewardId,
-            ["redemptionId"] = redemptionId,
+            ["rewardId"] = request.RewardId,
+            ["redemptionId"] = request.RedemptionId,
+            ["source"] = request.Source,
             ["workshopId"] = requestWorkshopId
         };
 
@@ -116,14 +129,16 @@ public class W2PCore
             ["args"] = argsObj
         };
 
-        // Tell Streamer.bot the redemption failed so it can be refunded.
+        // Tell Streamer.bot the request failed so it can be refunded. Every failure carries a
+        // reason; "error" covers anything without a more specific one.
         void sendRedemptionFailure()
         {
-            if (user != "" && rewardId != "" && redemptionId != "")
-            {
-                argsObj["status"] = false;
-                ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
-            }
+            if (!request.ReportsBack)
+                return;
+            argsObj["status"] = false;
+            if (argsObj["reason"] == null)
+                argsObj["reason"] = "error";
+            ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
         }
 
         // Still hosting the lobby the request came in for (checked before starting and before adding).
@@ -142,7 +157,7 @@ public class W2PCore
             return false;
 
         // Per-user limit: how many more tracks this user may have waiting (null = unlimited).
-        int? userSlots = remainingUserSlots(user);
+        int? userSlots = remainingUserSlots(request.UserKey);
         if (userSlots == 0)
         {
             Utilities.Log($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}); rejected {workshopUrl}", Utilities.LogLevel.Info);
@@ -152,10 +167,11 @@ public class W2PCore
             return false;
         }
 
-        if (uri == null)
+        if (string.IsNullOrEmpty(requestWorkshopId))
         {
             Utilities.Log("Invalid workshop URL: "+workshopUrl, Utilities.LogLevel.Error);
             Utilities.sendMessenger("Invalid workshop URL.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            argsObj["reason"] = "invalid";
             sendRedemptionFailure();
             return false;
         }
@@ -215,12 +231,8 @@ public class W2PCore
                     if (levels.Count == 0)
                     {
                         Utilities.sendMessenger("Track(s) already exist, no new ones added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
-                        if (user != "" && rewardId != "" && redemptionId != "")
-                        {
-                            argsObj["status"] = false;
-                            argsObj["reason"] = "duplicate";
-                            ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
-                        }
+                        argsObj["reason"] = "duplicate";
+                        sendRedemptionFailure();
                         return false;
                     }
                     
@@ -228,7 +240,7 @@ public class W2PCore
 
                     // Only take as many tracks as the user has slots left (the limit may have
                     // been reached by an earlier request while this one was waiting).
-                    userSlots = remainingUserSlots(user);
+                    userSlots = remainingUserSlots(request.UserKey);
                     if (userSlots == 0)
                     {
                         Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
@@ -275,7 +287,7 @@ public class W2PCore
                             sendRedemptionFailure();
                             return false;
                         }
-                        userSlots = remainingUserSlots(user);
+                        userSlots = remainingUserSlots(request.UserKey);
                         if (userSlots == 0)
                         {
                             Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
@@ -301,7 +313,7 @@ public class W2PCore
                         // Call your function
                         PlaylistItem playlistItem = new PlaylistItem(uid, workshopId, name, author);
                         MultiplayerApi.AddLevelToPlaylist(playlistItem, false);
-                        requestQueue.Add(new(name, uid, user, requestGroup));
+                        requestQueue.Add(new(name, uid, request.UserKey, requestGroup));
                         requestedUids.Add(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
@@ -321,10 +333,13 @@ public class W2PCore
                     if (autoQueuePaused)
                         keepRequestsWaiting();
                     onRequestAdded();
-                    if (user != "" && rewardId != "" && redemptionId != "")
+                    if (request.ReportsBack)
                     {
                         argsObj["status"] = true;
                         argsObj["queueCount"] = requestQueue.Count;
+                        argsObj["count"] = levels.Count;
+                        argsObj["trackName"] = lastTrack;
+                        argsObj["author"] = lastAuthor;
                         ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
                     }
                     return true;
