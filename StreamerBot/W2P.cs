@@ -98,8 +98,10 @@ public class CPHInline
         payload["rewardId"] = rewardId;
         payload["redemptionId"] = Arg("redemptionId");
         payload["options"] = RewardOptions(reward);
-        SendToMod(payload);
+        // Watch first, so an acknowledgement that comes back straight away isn't missed (and a
+        // send that fails is still refunded).
         WatchRedemption(rewardId, Arg("redemptionId"), FirstNonEmpty(Arg("user"), Arg("userName")));
+        SendToMod(payload);
         return true;
     }
 
@@ -123,7 +125,8 @@ public class CPHInline
 
     private static readonly object PendingLock = new object();
     private static readonly Dictionary<string, PendingRedeem> Pending = new Dictionary<string, PendingRedeem>();
-    // Redemptions already refunded for no reply, so a late answer from the mod isn't acted on twice.
+    // Redemptions being refunded, or refunded, for no reply: a late answer from the mod isn't
+    // acted on. One whose refund failed is taken out again, so a late answer can still settle it.
     private static readonly HashSet<string> TimedOut = new HashSet<string>();
 
     private void WatchRedemption(string rewardId, string redemptionId, string user)
@@ -158,22 +161,39 @@ public class CPHInline
                 continue;
             }
 
+            bool refunded = false;
             try
             {
                 CPH.LogWarn("[W2P] No reply from the game for redemption " + redemptionId + "; refunding it");
-                bool refunded = CPH.TwitchRedemptionCancel(entry.RewardId, redemptionId);
+                refunded = CPH.TwitchRedemptionCancel(entry.RewardId, redemptionId);
+            }
+            catch (Exception e)
+            {
+                CPH.LogWarn("[W2P] Refunding unanswered redemption " + redemptionId + " failed: " + e);
+            }
+            if (!refunded)
+            {
+                // Leave it to a late answer from the mod (if one comes) to fulfil or refund it.
+                CPH.LogWarn("[W2P] Couldn't refund redemption " + redemptionId + "; a late reply from the game will still settle it");
+                lock (PendingLock)
+                    TimedOut.Remove(redemptionId);
+                return;
+            }
+
+            try
+            {
                 if (entry.User != "")
                     Say("noResponse", new Dictionary<string, string>
                     {
                         { "user", entry.User },
-                        { "refund", refunded ? " You have been refunded." : "" },
+                        { "refund", " You have been refunded." },
                     });
                 CPH.TriggerCodeEvent("w2p_request_refused", new Dictionary<string, object>
                 {
                     { "w2pUser", entry.User },
                     { "w2pReason", "noResponse" },
                     { "w2pSource", "reward" },
-                    { "w2pRefunded", refunded },
+                    { "w2pRefunded", true },
                     { "w2pTrackName", "" },
                     { "w2pAuthor", "" },
                     { "w2pCount", 0 },
@@ -182,7 +202,7 @@ public class CPHInline
             }
             catch (Exception e)
             {
-                CPH.LogWarn("[W2P] Refunding unanswered redemption " + redemptionId + " failed: " + e);
+                CPH.LogWarn("[W2P] Announcing the refund of redemption " + redemptionId + " failed: " + e);
             }
             return;
         }
