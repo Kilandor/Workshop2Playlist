@@ -7,9 +7,12 @@ using HarmonyLib;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using Workshop2Playlist.Commands;
+using Workshop2Playlist.UI;
 using ZeepSDK.ChatCommands;
 using ZeepSDK.Racing;
 using ZeepSDK.Scripting;
+using ZeepSDK.Storage;
+using ZeepSDK.UI;
 
 namespace Workshop2Playlist;
 
@@ -35,12 +38,20 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> preDownloadEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
     public ConfigEntry<bool> autoQueueStayOn;
+
+    public ConfigEntry<bool> requestsWindowEnabled;
+    public ConfigEntry<bool> requestsWindowShowCount;
+    public ConfigEntry<bool> requestsWindowShowList;
+    public ConfigEntry<bool> requestsWindowHideWhenEmpty;
+    public ConfigEntry<float> requestsWindowOpacity;
+    private RequestsWindow requestsWindow;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
     public static ConfigEntry<KeyCode> keySkipNext { get; private set; }
     public static ConfigEntry<KeyCode> keyResetQueue { get; private set; }
     public static ConfigEntry<KeyCode> keyPauseRequests { get; private set; }
     public static ConfigEntry<KeyCode> keyToggleShuffle { get; private set; }
+    public static ConfigEntry<KeyCode> keyToggleRequestsWindow { get; private set; }
     
 
     private void Awake()
@@ -70,6 +81,9 @@ public class Plugin : BaseUnityPlugin
         
         //Register Zua Functions
         ScriptingApi.RegisterFunction<ZuaFunctions.AddWorkshopItem>();
+
+        requestsWindow = new RequestsWindow(StorageApi.CreateModStorage(this));
+        UIApi.AddZeepGUIDrawer(requestsWindow);
        
         Logger.LogInfo($"Plugin {MyPluginInfo.PLUGIN_GUID} is loaded!");
     }
@@ -79,6 +93,8 @@ public class Plugin : BaseUnityPlugin
         RacingApi.LevelLoaded -= Core.levelLoaded;
         ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
+        if (requestsWindow != null)
+            UIApi.RemoveZeepGUIDrawer(requestsWindow);
         harmony?.UnpatchSelf();
         harmony = null;
     }
@@ -142,6 +158,20 @@ public class Plugin : BaseUnityPlugin
         keyResetQueue = Bind("4. Keys", "Reset queue", KeyCode.None, "Key to clear the request queue.");
         keyPauseRequests = Bind("4. Keys", "Pause requests", KeyCode.None, "Key to pause requests, keeping them queued.");
         keyToggleShuffle = Bind("4. Keys", "Toggle shuffle", KeyCode.None, "Key to toggle playlist shuffle.");
+        keyToggleRequestsWindow = Bind("4. Keys", "Toggle requests window", KeyCode.None, "Key to show or hide the requests window.");
+
+        // 5. Requests window (drag its title bar to move it, its corner to resize it)
+        requestsWindowEnabled = Bind("5. Requests window", "Enabled", true,
+            "Show a window with the requests still waiting while you host.");
+        requestsWindowHideWhenEmpty = Bind("5. Requests window", "Hide when empty", true,
+            "Hide the window while no requests are waiting.");
+        requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
+            "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
+            new AcceptableValueRange<float>(0.1f, 1f));
+        requestsWindowShowCount = Bind("5. Requests window", "Show count", true,
+            "Show how many requests are waiting.");
+        requestsWindowShowList = Bind("5. Requests window", "Show list", true,
+            "List the waiting tracks and who requested them, next one first.");
 
         // 9. Dev / Debug
         debugEnabled = Bind("9. Dev / Debug", "Debug Logs", false, "Extra log output for troubleshooting.");
@@ -264,6 +294,8 @@ public class Plugin : BaseUnityPlugin
 
         if (!Utilities.CanControlPlaylist())
             return;
+        if (KeyPressed(keyToggleRequestsWindow))
+            requestsWindowEnabled.Value = !requestsWindowEnabled.Value;
         if (KeyPressed(keyQueueNext))
             Core.nextRequestQueue();
         if (KeyPressed(keySkipNext))

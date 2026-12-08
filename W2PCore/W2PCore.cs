@@ -438,6 +438,7 @@ public class W2PCore
     private string desiredNextUid;
     // Set by "pause": until next is pressed again, waiting requests are kept from playing at each level start.
     private bool autoQueuePaused;
+    public bool requestsPaused => autoQueuePaused;
 
     // Turns auto-queue on (if enabled) and remembers where the normal playlist was going next.
     // Must be called before the next index is changed to the request.
