@@ -53,16 +53,16 @@ internal static class SelfTest
 
         var plugin = Plugin.Instance;
         var core = Plugin.Core;
-        // Settings the tests change, restored at the end.
-        bool autoQueue = plugin.autoQueueEnabled.Value;
-        bool stayOn = plugin.autoQueueStayOn.Value;
-        int limit = plugin.maxRequestsPerUser.Value;
-        bool packAsOne = plugin.packCountsAsOne.Value;
-        int packLimit = plugin.maxPackLimit.Value;
+        // Settings the tests change, saved just before and restored at the end.
+        bool autoQueue = false, stayOn = false, packAsOne = false;
+        int limit = 0, packLimit = 0;
 
         Log("Starting.");
+        bool overridden = false;
         try
         {
+            // A request still being processed could land in the middle of the test.
+            EnsureIdle();
             // 0. The test tracks must not be on the playlist yet, or duplicate filtering would
             //    decide the results. Checked before anything is changed.
             var single1 = await FixtureUids(SingleUrl);
@@ -81,6 +81,13 @@ internal static class SelfTest
                 return;
             }
 
+            EnsureIdle();
+            autoQueue = plugin.autoQueueEnabled.Value;
+            stayOn = plugin.autoQueueStayOn.Value;
+            limit = plugin.maxRequestsPerUser.Value;
+            packAsOne = plugin.packCountsAsOne.Value;
+            packLimit = plugin.maxPackLimit.Value;
+            overridden = true;
             plugin.autoQueueEnabled.Value = true;
             plugin.autoQueueStayOn.Value = false;
             plugin.maxRequestsPerUser.Value = 0;
@@ -216,11 +223,16 @@ internal static class SelfTest
                 await Task.Delay(500);
             await MainThread.Switch();
 
-            plugin.autoQueueEnabled.Value = autoQueue;
-            plugin.autoQueueStayOn.Value = stayOn;
-            plugin.maxRequestsPerUser.Value = limit;
-            plugin.packCountsAsOne.Value = packAsOne;
-            plugin.maxPackLimit.Value = packLimit;
+            // Only put back settings the test changed, so a stop before that keeps any change
+            // the host made meanwhile.
+            if (overridden)
+            {
+                plugin.autoQueueEnabled.Value = autoQueue;
+                plugin.autoQueueStayOn.Value = stayOn;
+                plugin.maxRequestsPerUser.Value = limit;
+                plugin.packCountsAsOne.Value = packAsOne;
+                plugin.maxPackLimit.Value = packLimit;
+            }
             running = false;
             string summary = $"Done: {passed} passed, {failed} failed, {skipped} skipped. The test tracks stay on the playlist; load a fresh playlist before running again.";
             Log(summary, failed > 0 ? Utilities.LogLevel.Error : Utilities.LogLevel.Info);
@@ -242,6 +254,12 @@ internal static class SelfTest
     {
         if (!Utilities.CanControlPlaylist() || ZeepkistNetwork.CurrentLobby?.ID != lobbyId)
             throw new AbortTest("no longer hosting the lobby the test started in");
+    }
+
+    private static void EnsureIdle()
+    {
+        if (Plugin.Core.debugBusy)
+            throw new AbortTest("a request is still being processed; wait for it to finish and run again");
     }
 
     // The level UIDs a workshop item resolves to, from the same backend the mod uses.
