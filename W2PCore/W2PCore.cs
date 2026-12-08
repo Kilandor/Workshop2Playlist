@@ -984,6 +984,24 @@ public class W2PCore
     }
 
     /// <summary>
+    /// Tells Streamer.bot (protocol v2) that a request arrived, before it's handled. Streamer.bot
+    /// refunds a redeem that isn't acknowledged in time, as the game isn't there to handle it.
+    /// </summary>
+    public static void acknowledge(RequestInfo request)
+    {
+        if (request.Version < 2 || !request.ReportsBack)
+            return;
+        var argsObj = statusArgs(request, null);
+        argsObj["ack"] = true;
+        ZtreamerBot.UDPBroadcast.Send(new JObject
+        {
+            ["request"] = "DoAction",
+            ["action"] = new JObject { ["name"] = "W2PHandleRedmptionStatus" },
+            ["args"] = argsObj
+        });
+    }
+
+    /// <summary>
     /// Refuses a request that arrived while the mod can't take it (turned off, or not hosting),
     /// so Streamer.bot can refund it instead of leaving it waiting.
     /// </summary>

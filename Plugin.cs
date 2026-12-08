@@ -201,8 +201,12 @@ public class Plugin : BaseUnityPlugin
                     case "addRequest":
                     // v1: value is an already cleaned workshop URL.
                     case "addWorkshopItem":
-                        Core.queueWorkshopItem(payloadValue, RequestInfo.FromStreamerbot(parsed));
+                    {
+                        var request = RequestInfo.FromStreamerbot(parsed);
+                        W2PCore.acknowledge(request);
+                        Core.queueWorkshopItem(payloadValue, request);
                         break;
+                    }
                     case "queueNext":
                         Core.nextRequestQueue();
                         break;

@@ -43,6 +43,7 @@ public class CPHInline
         { "limit", "@{user} You already have the most requests allowed waiting.{refund}" },
         { "lobby", "@{user} The host left the lobby before your request was added.{refund}" },
         { "offline", "@{user} Track requests can't be added right now.{refund}" },
+        { "noResponse", "@{user} The game didn't respond, so your request wasn't added.{refund}" },
         { "invalid", "@{user} That doesn't look like a Steam Workshop link. Please try again.{refund}" },
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
         { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a workshop link." },
@@ -98,7 +99,114 @@ public class CPHInline
         payload["redemptionId"] = Arg("redemptionId");
         payload["options"] = RewardOptions(reward);
         SendToMod(payload);
+        WatchRedemption(rewardId, Arg("redemptionId"), FirstNonEmpty(Arg("user"), Arg("userName")));
         return true;
+    }
+
+    // ---------------------------------------------------------------- no-reply fallback
+    //
+    // A redeem the mod never answers (game closed, mod not loaded, packet lost) is refunded.
+    // The mod acknowledges a request as soon as it arrives, then reports the result once it has
+    // been handled, which can take a while (backend lookup, download, other requests ahead).
+
+    // No acknowledgement within this time: the game isn't there.
+    private static readonly TimeSpan AckTimeout = TimeSpan.FromSeconds(20);
+    // Acknowledged but no result within this time: the game was closed before it was handled.
+    private static readonly TimeSpan ResultTimeout = TimeSpan.FromMinutes(15);
+
+    private class PendingRedeem
+    {
+        public string RewardId;
+        public string User;
+        public DateTime Deadline;
+    }
+
+    private static readonly object PendingLock = new object();
+    private static readonly Dictionary<string, PendingRedeem> Pending = new Dictionary<string, PendingRedeem>();
+    // Redemptions already refunded for no reply, so a late answer from the mod isn't acted on twice.
+    private static readonly HashSet<string> TimedOut = new HashSet<string>();
+
+    private void WatchRedemption(string rewardId, string redemptionId, string user)
+    {
+        if (rewardId == "" || redemptionId == "")
+            return;
+        lock (PendingLock)
+            Pending[redemptionId] = new PendingRedeem { RewardId = rewardId, User = user, Deadline = DateTime.UtcNow + AckTimeout };
+        System.Threading.Tasks.Task.Run(() => WaitForReply(redemptionId));
+    }
+
+    private async System.Threading.Tasks.Task WaitForReply(string redemptionId)
+    {
+        while (true)
+        {
+            TimeSpan wait;
+            PendingRedeem entry;
+            lock (PendingLock)
+            {
+                if (!Pending.TryGetValue(redemptionId, out entry))
+                    return; // answered
+                wait = entry.Deadline - DateTime.UtcNow;
+                if (wait <= TimeSpan.Zero)
+                {
+                    Pending.Remove(redemptionId);
+                    TimedOut.Add(redemptionId);
+                }
+            }
+            if (wait > TimeSpan.Zero)
+            {
+                await System.Threading.Tasks.Task.Delay(wait);
+                continue;
+            }
+
+            try
+            {
+                CPH.LogWarn("[W2P] No reply from the game for redemption " + redemptionId + "; refunding it");
+                bool refunded = CPH.TwitchRedemptionCancel(entry.RewardId, redemptionId);
+                if (entry.User != "")
+                    Say("noResponse", new Dictionary<string, string>
+                    {
+                        { "user", entry.User },
+                        { "refund", refunded ? " You have been refunded." : "" },
+                    });
+                CPH.TriggerCodeEvent("w2p_request_refused", new Dictionary<string, object>
+                {
+                    { "w2pUser", entry.User },
+                    { "w2pReason", "noResponse" },
+                    { "w2pSource", "reward" },
+                    { "w2pRefunded", refunded },
+                    { "w2pTrackName", "" },
+                    { "w2pAuthor", "" },
+                    { "w2pCount", 0 },
+                    { "w2pWorkshopId", "" },
+                });
+            }
+            catch (Exception e)
+            {
+                CPH.LogWarn("[W2P] Refunding unanswered redemption " + redemptionId + " failed: " + e);
+            }
+            return;
+        }
+    }
+
+    // The mod got the request: give it time to finish.
+    private static void Acknowledged(string redemptionId)
+    {
+        lock (PendingLock)
+        {
+            PendingRedeem entry;
+            if (Pending.TryGetValue(redemptionId, out entry))
+                entry.Deadline = DateTime.UtcNow + ResultTimeout;
+        }
+    }
+
+    // The mod sent the result. False if the redemption was already refunded for no reply.
+    private static bool Answered(string redemptionId)
+    {
+        lock (PendingLock)
+        {
+            Pending.Remove(redemptionId);
+            return !TimedOut.Remove(redemptionId);
+        }
     }
 
     // Tip (with the link in the tip message) or the request chat command. Off by default.
@@ -160,8 +268,22 @@ public class CPHInline
         string source = Arg("source");
         bool added = ArgBool("status");
 
+        // v2 mods acknowledge a request as soon as it arrives; the result follows later.
+        if (ArgBool("ack"))
+        {
+            Acknowledged(redemptionId);
+            return true;
+        }
+
         // Mods before protocol v2 don't send a source; they only report reward redemptions.
         bool isRedeem = source == "reward" || (source == "" && rewardId != "" && redemptionId != "");
+
+        // Already refunded because the game took too long: don't fulfil, cancel or announce it now.
+        if (isRedeem && redemptionId != "" && !Answered(redemptionId))
+        {
+            CPH.LogWarn("[W2P] Late reply for redemption " + redemptionId + " (already refunded); added=" + added);
+            return true;
+        }
 
         bool refunded = false;
         if (isRedeem && rewardId != "" && redemptionId != "")
@@ -334,6 +456,8 @@ public class CPHInline
         return null;
     }
 
+    private const string RewardNotFound = "not found on Twitch";
+
     private static bool InState(Streamer.bot.Plugin.Interface.TwitchReward reward, bool on, bool pause)
     {
         if (on)
@@ -348,11 +472,12 @@ public class CPHInline
     {
         var reward = FindReward(rewardId);
         if (reward == null)
-            return "not found on Twitch";
-        if (!reward.IsOurs)
-            return "made outside Streamer.bot, so Twitch won't let Streamer.bot change it; recreate it in Streamer.bot";
+            return RewardNotFound;
+        // Already as wanted (e.g. turned off by hand): fine even if Streamer.bot can't change it.
         if (InState(reward, on, pause))
             return null;
+        if (!reward.IsOurs)
+            return "made outside Streamer.bot, so Twitch won't let Streamer.bot change it; recreate it in Streamer.bot";
         try
         {
             if (on)
@@ -570,6 +695,15 @@ public class CPHInline
                     // (Rewards can't be deleted from C#; it stays in Streamer.bot to re-add or delete.)
                     string title = RewardTitle(rewardId, RewardConfig(config, rewardId));
                     string problem = SetRewardState(rewardId, false, false);
+                    // Deleted on Twitch: nothing left to turn off. Only trusted when Streamer.bot
+                    // does see other rewards, so a lost Twitch connection doesn't count as deleted.
+                    if (problem == RewardNotFound && CPH.TwitchGetRewards().Count > 0)
+                    {
+                        rewards.Remove(rewardId);
+                        SaveConfig(config);
+                        state["notice"] = "Removed " + title + ". It no longer exists on Twitch.";
+                        break;
+                    }
                     if (problem != null)
                     {
                         state["notice"] = "Couldn't disable " + title + " on Twitch (" + problem
