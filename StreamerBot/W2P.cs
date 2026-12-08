@@ -127,7 +127,8 @@ public class CPHInline
     private static readonly Dictionary<string, PendingRedeem> Pending = new Dictionary<string, PendingRedeem>();
     // Redemptions being refunded, or refunded, for no reply: a late answer from the mod isn't
     // acted on. One whose refund failed is taken out again, so a late answer can still settle it.
-    private static readonly HashSet<string> TimedOut = new HashSet<string>();
+    // (A Dictionary, not HashSet: the W2P Core action only references mscorlib and System.)
+    private static readonly Dictionary<string, bool> TimedOut = new Dictionary<string, bool>();
 
     private void WatchRedemption(string rewardId, string redemptionId, string user)
     {
@@ -152,7 +153,7 @@ public class CPHInline
                 if (wait <= TimeSpan.Zero)
                 {
                     Pending.Remove(redemptionId);
-                    TimedOut.Add(redemptionId);
+                    TimedOut[redemptionId] = true;
                 }
             }
             if (wait > TimeSpan.Zero)
