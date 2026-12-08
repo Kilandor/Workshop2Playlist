@@ -387,7 +387,7 @@ public class CPHInline
                 var list = new JArray();
                 var lines = new StringBuilder(step == "edit"
                     ? "Which reward's settings do you want to change (number)?\n\n"
-                    : "Which reward should stop taking track requests (number)?\n\n");
+                    : "Which reward should stop taking track requests (number)? It will be disabled on Twitch.\n\n");
                 foreach (var property in ((JObject)config["rewards"]).Properties())
                 {
                     list.Add(property.Name);
@@ -516,28 +516,25 @@ public class CPHInline
                 var rewards = (JObject)config["rewards"];
                 if (step == "remove")
                 {
-                    // Turn the reward off on Twitch first, or viewers could still redeem it with
-                    // nothing here to add or refund their request.
+                    // Disable the reward on Twitch first, so it's gone from the channel: otherwise
+                    // viewers could still redeem it with nothing here to add or refund their request.
+                    // (Rewards can't be deleted from C#; it stays in Streamer.bot to re-add or delete.)
                     string title = RewardTitle(rewardId, RewardConfig(config, rewardId));
-                    bool pause = (string)config["rewardMethod"] == "pause";
                     try
                     {
-                        if (pause)
-                            CPH.PauseReward(rewardId);
-                        else
-                            CPH.DisableReward(rewardId);
+                        CPH.DisableReward(rewardId);
                     }
                     catch (Exception e)
                     {
-                        CPH.LogWarn("[W2P] Couldn't turn off reward " + rewardId + ": " + e.Message);
-                        state["notice"] = "Couldn't " + (pause ? "pause " : "disable ") + title
-                                          + " on Twitch, so it was kept. Try again, or turn it off on Twitch first.";
+                        CPH.LogWarn("[W2P] Couldn't disable reward " + rewardId + ": " + e.Message);
+                        state["notice"] = "Couldn't disable " + title
+                                          + " on Twitch, so it was kept. Try again, or disable it on Twitch first.";
                         break;
                     }
                     rewards.Remove(rewardId);
                     SaveConfig(config);
-                    state["notice"] = "Removed " + title + ". It's now " + (pause ? "paused" : "disabled")
-                                      + " on Twitch.";
+                    state["notice"] = "Removed " + title + ". It's now disabled on Twitch; delete it in "
+                                      + "Streamer.bot if you don't need it anymore.";
                     break;
                 }
                 if (step == "add")
