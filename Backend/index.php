@@ -1,0 +1,473 @@
+<?php
+/**
+ * Zeepkist Workshop -> Playlist level lookup
+ *
+ * Primary source: ZeepCentraal GraphQL API (https://graphql.zeepki.st)
+ * Fallback:       SteamCMD download + .zeeplevel parsing
+ *
+ * Response: { status, code, levels: [ {UID, WorkshopID, Name, Author}, ... ], source }
+ * where source is "graphql" or "steamcmd", with "-cache" appended when served from cache.
+ * Errors:   { status: "error", code, message }
+ *
+ * Server-specific settings live in config.php next to this file (see config.example.php).
+ *
+ * Data from ZeepCentraal - Powered by ZeepCentraal (https://zeepki.st)
+ */
+
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+$configFile = __DIR__ . '/config.php';
+$config     = is_file($configFile) ? require $configFile : null;
+if (! is_array($config) || empty($config['private_path']) || ! is_string($config['private_path'])) {
+    error_log('workshop2playlist: config.php is missing or has no private_path; copy config.example.php to config.php');
+    http_response_code(500);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['status' => 'error', 'code' => 500, 'message' => 'Server is not configured']);
+    exit;
+}
+
+if (! empty($config['debug'])) {
+    ini_set('display_errors', '1');
+}
+
+const APP_ID           = 1440670;
+const GRAPHQL_ENDPOINT = 'https://graphql.zeepki.st';
+const GRAPHQL_TIMEOUT  = 10;   // seconds
+const GRAPHQL_PAGE     = 1000; // API max per page
+const CACHE_TTL        = 300;  // seconds; API guide suggests 5 minutes for levels
+const STEAMCMD_TIMEOUT = 120;  // seconds, per attempt (also capped by REQUEST_BUDGET)
+const MAX_ATTEMPTS     = 3;
+
+// Total time a request may take. The mod's HTTP client times out at 60s, so answer
+// (even with a "busy" error) before then rather than working for nobody.
+const REQUEST_BUDGET   = 55;   // seconds
+
+class ServerBusyException extends RuntimeException {}
+
+function secondsLeft(): float
+{
+    $start = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true);
+    return REQUEST_BUDGET - (microtime(true) - $start);
+}
+
+// When true, "&source=steamcmd" skips GraphQL and the cache to exercise the fallback.
+define('ALLOW_FORCE_SOURCE', ! empty($config['allow_force_source']));
+define('GRAPHQL_CLIENT', (string) ($config['graphql_client'] ?? 'workshop2playlist'));
+define('STEAMCMD_PATH', isset($config['steamcmd_path']) ? (string) $config['steamcmd_path'] : '');
+
+// Everything this handler writes lives under the configured private path
+$privatePath  = rtrim($config['private_path'], '/\\');
+$cachePath    = $privatePath . '/cache';
+$downloadPath = $privatePath . '/steam_downloads/';
+$logPath      = $privatePath . '/logs';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function getSteamWorkshopId(string $url)
+{
+    $pattern = '#^https?://steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/.*[?&]id=(\d{1,20})#';
+    return preg_match($pattern, $url, $m) ? $m[1] : false;
+}
+
+function sendJson(string $status, $data, int $statusCode, ?string $source = null): void
+{
+    http_response_code($statusCode);
+    header('Content-Type: application/json; charset=utf-8');
+
+    $out = ['status' => $status, 'code' => $statusCode];
+    if ($status === 'error') {
+        $out['message'] = $data;
+    } else {
+        $out['levels'] = $data;
+    }
+    if ($source !== null) {
+        $out['source'] = $source;
+    }
+    echo json_encode($out);
+}
+
+function writeLog(string $message): void
+{
+    global $logPath;
+    if (! is_dir($logPath)) {
+        @mkdir($logPath, 0750, true);
+    }
+    // Callers pass user input through oneLine() so it cannot forge log entries
+    $entry = '[' . date('Y-m-d H:i:s') . '] ' . $message . PHP_EOL;
+    @file_put_contents($logPath . '/log_' . date('Y-m-d') . '.log', $entry, FILE_APPEND | LOCK_EX);
+}
+
+function oneLine(string $s): string
+{
+    return str_replace(["\r", "\n"], ' ', $s);
+}
+
+// ---------------------------------------------------------------------------
+// Cache (only successful results are stored)
+// ---------------------------------------------------------------------------
+
+function cacheGet(string $workshopId): ?array
+{
+    global $cachePath;
+    $file = "$cachePath/$workshopId.json";
+    if (! is_file($file) || filemtime($file) < time() - CACHE_TTL) {
+        return null;
+    }
+    $data = json_decode((string) file_get_contents($file), true);
+    return is_array($data) ? $data : null;
+}
+
+function cachePut(string $workshopId, array $payload): void
+{
+    global $cachePath;
+    if (! is_dir($cachePath)) {
+        @mkdir($cachePath, 0750, true);
+    }
+    @file_put_contents("$cachePath/$workshopId.json", json_encode($payload), LOCK_EX);
+}
+
+// ---------------------------------------------------------------------------
+// Source 1: ZeepCentraal GraphQL
+// ---------------------------------------------------------------------------
+
+const QUERY_LEVELS_BY_WORKSHOP = <<<'GQL'
+query Workshop2Playlist_LevelsByWorkshopId($workshopId: BigInt!, $first: Int!, $after: Cursor) {
+  levelItems(
+    first: $first
+    after: $after
+    condition: { workshopId: $workshopId, deleted: false }
+    orderBy: [NAME_ASC, ID_ASC]
+  ) {
+    nodes {
+      name
+      fileUid
+      fileAuthor
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+}
+GQL;
+
+/**
+ * POST one GraphQL request. Returns decoded "data" or throws.
+ * Retries 429 / 5xx with backoff (honours Retry-After); does not retry 4xx client errors.
+ */
+function graphqlRequest(string $operationName, string $query, array $variables): array
+{
+    $body = json_encode([
+        'operationName' => $operationName,
+        'query'         => $query,
+        'variables'     => $variables,
+    ]);
+
+    for ($attempt = 1; $attempt <= MAX_ATTEMPTS; $attempt++) {
+        $ch = curl_init(GRAPHQL_ENDPOINT);
+        $retryAfter = null;
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $body,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => GRAPHQL_TIMEOUT,
+            CURLOPT_HTTPHEADER     => [
+                'Content-Type: application/json',
+                'Accept: application/json',
+                'X-Client: ' . GRAPHQL_CLIENT,
+            ],
+            CURLOPT_HEADERFUNCTION => function ($ch, $header) use (&$retryAfter) {
+                if (stripos($header, 'Retry-After:') === 0) {
+                    $retryAfter = (int) trim(substr($header, 12));
+                }
+                return strlen($header);
+            },
+        ]);
+
+        $raw    = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err    = curl_error($ch);
+        curl_close($ch);
+
+        $transient = $raw === false || $status === 429 || $status >= 500;
+        if ($transient) {
+            writeLog("[WARN] GraphQL attempt $attempt/" . MAX_ATTEMPTS . " failed (HTTP $status) $err");
+            // Keep ~35s of the request budget for the SteamCMD fallback
+            if ($attempt < MAX_ATTEMPTS && secondsLeft() > 35 + GRAPHQL_TIMEOUT) {
+                $delay = $retryAfter ?: (2 ** ($attempt - 1));
+                usleep((int) (min($delay, 10) * 1e6) + random_int(0, 250000));
+                continue;
+            }
+            throw new RuntimeException("GraphQL unavailable (HTTP $status)");
+        }
+
+        $json = json_decode((string) $raw, true);
+        if (! is_array($json)) {
+            throw new RuntimeException("GraphQL returned invalid JSON (HTTP $status)");
+        }
+        if (! empty($json['errors'])) {
+            $msg = $json['errors'][0]['message'] ?? 'unknown error';
+            throw new RuntimeException("GraphQL error (HTTP $status): $msg");
+        }
+        if ($status !== 200 || ! isset($json['data'])) {
+            throw new RuntimeException("GraphQL unexpected response (HTTP $status)");
+        }
+        return $json['data'];
+    }
+
+    throw new RuntimeException('GraphQL unreachable');
+}
+
+/** Returns level list (possibly empty if ZeepCentraal doesn't know the item). Throws on API failure. */
+function fetchLevelsFromGraphql(string $workshopId): array
+{
+    $levels = [];
+    $after  = null;
+
+    do {
+        $data = graphqlRequest('Workshop2Playlist_LevelsByWorkshopId', QUERY_LEVELS_BY_WORKSHOP, [
+            'workshopId' => $workshopId, // BigInt is sent as a string
+            'first'      => GRAPHQL_PAGE,
+            'after'      => $after,
+        ]);
+
+        $conn = $data['levelItems'] ?? null;
+        if (! is_array($conn)) {
+            throw new RuntimeException('GraphQL response missing levelItems');
+        }
+
+        foreach ($conn['nodes'] as $node) {
+            if (empty($node['fileUid'])) {
+                continue;
+            }
+            $levels[] = [
+                'UID'        => $node['fileUid'],
+                'WorkshopID' => $workshopId,
+                'Name'       => $node['name'],
+                'Author'     => $node['fileAuthor'] !== '' ? $node['fileAuthor'] : 'Unknown',
+            ];
+        }
+
+        $after = $conn['pageInfo']['hasNextPage'] ? $conn['pageInfo']['endCursor'] : null;
+    } while ($after !== null);
+
+    return $levels;
+}
+
+// ---------------------------------------------------------------------------
+// Source 2: SteamCMD (fallback)
+// ---------------------------------------------------------------------------
+
+function findSteamCmd(): string
+{
+    if (STEAMCMD_PATH !== '') {
+        return STEAMCMD_PATH;
+    }
+    foreach (['/usr/bin/steamcmd', '/usr/local/bin/steamcmd', '/bin/steamcmd'] as $p) {
+        if (@is_file($p) && @is_executable($p)) {
+            return $p;
+        }
+    }
+    return 'steamcmd'; // rely on PATH
+}
+
+function removeTree(string $path): void
+{
+    if (! is_dir($path)) {
+        return;
+    }
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($path, RecursiveDirectoryIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($it as $f) {
+        $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
+    }
+    @rmdir($path);
+}
+
+function parseZeepLevel(string $filePath): ?array
+{
+    $contents = (string) file_get_contents($filePath);
+    if (strncmp($contents, "\xEF\xBB\xBF", 3) === 0) {
+        $contents = substr($contents, 3);
+    }
+
+    $parsed = json_decode($contents, true);
+    if (json_last_error() === JSON_ERROR_NONE && is_array($parsed)) {
+        if (! isset($parsed['level']['UID'])) {
+            return null;
+        }
+        return ['UID' => $parsed['level']['UID'], 'Author' => $parsed['author']['name'] ?? 'Unknown'];
+    }
+
+    // Legacy CSV format: first line is "?,author,uid,..."
+    $firstLine = strtok($contents, "\n");
+    $parts     = $firstLine !== false ? str_getcsv(trim($firstLine)) : [];
+    if (count($parts) < 3) {
+        return null;
+    }
+    return ['UID' => $parts[2], 'Author' => $parts[1]];
+}
+
+/** Returns level list. Throws on failure. */
+function fetchLevelsFromSteamCmd(string $workshopId, string $downloadPath, bool $useCache = true): array
+{
+    if (! is_dir($downloadPath) && ! @mkdir($downloadPath, 0750, true)) {
+        throw new RuntimeException('Failed to create download directory');
+    }
+
+    // Only one SteamCMD at a time against the shared install dir.
+    // Wait for the lock only as long as the request budget allows.
+    $lock = fopen($downloadPath . '.lock', 'c');
+    if (! $lock) {
+        throw new RuntimeException('Could not open SteamCMD lock file');
+    }
+    while (! flock($lock, LOCK_EX | LOCK_NB)) {
+        if (secondsLeft() < 5) {
+            fclose($lock);
+            throw new ServerBusyException('Timed out waiting for another SteamCMD download');
+        }
+        usleep(250000);
+    }
+
+    // The request ahead of us may have just fetched this same item
+    if ($useCache && ($cached = cacheGet($workshopId))) {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+        writeLog("[INFO] Workshop $workshopId was fetched while waiting for the lock, using cache");
+        return $cached['levels'];
+    }
+
+    $contentPath = $downloadPath . 'steamapps/workshop/content/' . APP_ID . "/$workshopId";
+
+    try {
+        $ok = false;
+        for ($attempt = 1; $attempt <= MAX_ATTEMPTS; $attempt++) {
+            // Leave ~3s to parse and respond; give up if there's no useful time left
+            $timeout = (int) min(STEAMCMD_TIMEOUT, floor(secondsLeft() - 3));
+            if ($timeout < 5) {
+                throw new ServerBusyException('Not enough time left for another SteamCMD attempt');
+            }
+            $cmd = sprintf(
+                'timeout %d %s +force_install_dir %s +login anonymous +workshop_download_item %d %s +quit 2>&1',
+                $timeout,
+                escapeshellarg(findSteamCmd()),
+                escapeshellarg($downloadPath),
+                APP_ID,
+                escapeshellarg($workshopId)
+            );
+
+            $output = [];
+            exec($cmd, $output, $rc);
+            $text = implode("\n", $output);
+
+            if (strpos($text, 'Success. Downloaded item') !== false && is_dir($contentPath)) {
+                $ok = true;
+                break;
+            }
+            writeLog("[WARN] SteamCMD attempt $attempt/" . MAX_ATTEMPTS . " failed (rc $rc) for $workshopId:\n$text");
+            if ($attempt < MAX_ATTEMPTS && secondsLeft() > 10) {
+                sleep(2);
+            }
+        }
+        if (! $ok) {
+            throw new RuntimeException('SteamCMD download failed');
+        }
+
+        $levels = [];
+        $it     = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($contentPath, RecursiveDirectoryIterator::SKIP_DOTS));
+        foreach ($it as $file) {
+            if (! $file->isFile() || strtolower($file->getExtension()) !== 'zeeplevel') {
+                continue;
+            }
+            $info = parseZeepLevel($file->getPathname());
+            if ($info === null) {
+                writeLog('[WARN] Could not parse ' . $file->getBasename() . " (workshop $workshopId), skipping");
+                continue;
+            }
+            $levels[] = [
+                'UID'        => $info['UID'],
+                'WorkshopID' => $workshopId,
+                'Name'       => $file->getBasename('.' . $file->getExtension()),
+                'Author'     => $info['Author'],
+            ];
+        }
+        return $levels;
+    } finally {
+        removeTree($contentPath);
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+$workshopUrl = (string) ($_GET['workshopUrl'] ?? '');
+$workshopId  = getSteamWorkshopId($workshopUrl);
+
+if ($workshopId === false) {
+    writeLog('[ERROR] Invalid Workshop URL: ' . oneLine(substr($workshopUrl, 0, 300)));
+    sendJson('error', 'Invalid Workshop URL', 400);
+    exit;
+}
+
+$forceSteamCmd = ALLOW_FORCE_SOURCE && ($_GET['source'] ?? '') === 'steamcmd';
+
+if (! $forceSteamCmd && ($cached = cacheGet($workshopId))) {
+    sendJson('success', $cached['levels'], 200, $cached['source'] . '-cache');
+    exit;
+}
+
+$levels = [];
+$source = 'graphql';
+
+if ($forceSteamCmd) {
+    writeLog("[INFO] SteamCMD forced via query parameter for workshop $workshopId");
+} else try {
+    $levels = fetchLevelsFromGraphql($workshopId);
+    if (! $levels) {
+        writeLog("[INFO] ZeepCentraal has no levels for workshop $workshopId, falling back to SteamCMD");
+    }
+} catch (Throwable $e) {
+    writeLog("[WARN] GraphQL lookup failed for workshop $workshopId: " . $e->getMessage() . ', falling back to SteamCMD');
+}
+
+if (! $levels) {
+    $source = 'steamcmd';
+    try {
+        $levels = fetchLevelsFromSteamCmd($workshopId, $downloadPath, ! $forceSteamCmd);
+    } catch (ServerBusyException $e) {
+        writeLog("[WARN] SteamCMD busy for workshop $workshopId: " . $e->getMessage());
+        header('Retry-After: 30');
+        sendJson('error', 'Server is busy downloading another workshop item, please try again shortly', 503);
+        exit;
+    } catch (Throwable $e) {
+        writeLog("[ERROR] SteamCMD fallback failed for workshop $workshopId: " . $e->getMessage());
+        sendJson('error', 'Could not retrieve levels for this workshop item', 502);
+        exit;
+    }
+}
+
+if (! $levels) {
+    writeLog("[ERROR] No levels found for workshop $workshopId");
+    sendJson('error', 'No .zeeplevel files found for this workshop item', 404);
+    exit;
+}
+
+if (! $forceSteamCmd) {
+    cachePut($workshopId, ['source' => $source, 'levels' => $levels]);
+}
+writeLog('[INFO] Returned ' . count($levels) . " level(s) for workshop $workshopId via $source");
+sendJson('success', $levels, 200, $source);
