@@ -993,6 +993,15 @@ public class W2PCore
         sendStatus(request, statusArgs(request, null), false, "offline");
     }
 
+#if DEBUG
+    // Read-only views for the in-game self-test (Debug builds only).
+    internal IReadOnlyList<RequestQueue> debugRequests => requestQueue;
+    internal bool debugBusy => processingWorkshopRequests || pendingWorkshopRequests.Count > 0;
+    internal bool debugPaused => autoQueuePaused;
+    internal bool debugAutoQueueActive => autoQueueActive;
+    internal string debugDesiredNextUid => desiredNextUid;
+#endif
+
     public void updateRequestQueueCount()
     {
         var argsObj = new JObject
