@@ -44,9 +44,10 @@ public class CPHInline
         { "lobby", "@{user} The host left the lobby before your request was added.{refund}" },
         { "offline", "@{user} Track requests can't be added right now.{refund}" },
         { "noResponse", "@{user} The game didn't respond, so your request wasn't added.{refund}" },
-        { "invalid", "@{user} That doesn't look like a Steam Workshop link. Please try again.{refund}" },
+        { "invalid", "@{user} That doesn't look like a Steam Workshop or zeepki.st link. Please try again.{refund}" },
+        { "notFound", "@{user} Couldn't find that track{id}.{refund}" },
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
-        { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a workshop link." },
+        { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a Steam Workshop or zeepki.st link." },
         { "requestsOff", "Track requests are now disabled." },
         { "rewardsFailed", "Couldn't turn {state} on Twitch: {details}" },
     };
@@ -199,6 +200,9 @@ public class CPHInline
                     { "w2pAuthor", "" },
                     { "w2pCount", 0 },
                     { "w2pWorkshopId", "" },
+                    { "w2pId", "" },
+                    { "w2pAuthorTime", "" },
+                    { "w2pCreatedAt", "" },
                 });
             }
             catch (Exception e)
@@ -321,16 +325,18 @@ public class CPHInline
         if (!added && !DefaultMessages.ContainsKey(key))
             key = "error";
 
+        // What the viewer asked for: a workshop id or a zeepki.st level id. Older mods only
+        // send workshopId.
+        string requestedId = FirstNonEmpty(Arg("id"), Arg("workshopId"));
         if (user != "")
         {
-            string workshopId = Arg("workshopId");
             Say(key, new Dictionary<string, string>
             {
                 { "user", user },
                 { "track", FirstNonEmpty(Arg("trackName"), "your track") },
                 { "author", FirstNonEmpty(Arg("author"), "unknown") },
                 { "count", count.ToString() },
-                { "id", workshopId != "" ? " (ID " + workshopId + ")" : "" },
+                { "id", requestedId != "" ? " (ID " + requestedId + ")" : "" },
                 { "refund", refunded ? " You have been refunded." : "" },
             });
         }
@@ -345,6 +351,10 @@ public class CPHInline
             { "w2pAuthor", Arg("author") },
             { "w2pCount", count },
             { "w2pWorkshopId", Arg("workshopId") },
+            { "w2pId", requestedId },
+            // Single tracks only: author medal time in seconds and the workshop upload date.
+            { "w2pAuthorTime", Arg("authorTime") },
+            { "w2pCreatedAt", Arg("createdAt") },
         });
 
         if (added && HasArg("queueCount"))
@@ -958,7 +968,8 @@ public class CPHInline
 
     private string Arg(string name)
     {
-        return HasArg(name) ? Convert.ToString(args[name]) : "";
+        // Invariant, so numbers (e.g. authorTime) read the same whatever the PC's culture.
+        return HasArg(name) ? Convert.ToString(args[name], CultureInfo.InvariantCulture) : "";
     }
 
     private bool ArgBool(string name)

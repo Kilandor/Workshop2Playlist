@@ -7,7 +7,7 @@ Room Service&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/room-service)
 ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/ztreamerbot) - [Github](https://github.com/Kilandor/ZtreamerBot)
 
 ## Features
-- Auto add track to the playlist from workshop links<br />
+- Auto add track to the playlist from Steam Workshop links, or from [zeepki.st](https://zeepki.st) level links (`https://zeepki.st/level/<id>`) to request one track, including a single track out of a pack<br />
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks.png)
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks_2.png)
 - Integration with Ztreamer to allow for automatic redeems with channel points or commands. This is utilized through Streamerbot
@@ -37,12 +37,12 @@ The commands are disabled by the import, so enable the ones you use again.
 7. Now go to Commands and enable the **!w2ptoggle** command. It's set to allow moderators, you can use **!w2ptoggle**, **!toggletrackrequest** or **!ttr**. Track requests are auto-disabled on start-up or on starting a stream.
 8. Simply use **!ttr** to enable it and try it out
 
-Viewers can type a workshop link on its own or inside a sentence; the mod finds the link. Invalid links, duplicates, requests from a viewer who already has the most requests allowed waiting, and requests that arrive while you aren't hosting are refunded with a chat message saying why. A pack is added as long as the viewer has at least one request slot left: if it's trimmed to fit their remaining slots, the reward is still charged. A redeem the game doesn't answer (for example because it's closed) is refunded after 20 seconds.
+Viewers can type a Steam Workshop or zeepki.st link on its own or inside a sentence; the mod finds the link. A zeepki.st link adds just that one track, even when it's part of a pack. Invalid links, tracks that can't be found, duplicates, requests from a viewer who already has the most requests allowed waiting, and requests that arrive while you aren't hosting are refunded with a chat message saying why. A pack is added as long as the viewer has at least one request slot left: if it's trimmed to fit their remaining slots, the reward is still charged. A redeem the game doesn't answer (for example because it's closed) is refunded after 20 seconds.
 
 ### How it's built
 All of the Streamer.bot logic is one C# file, **[StreamerBot/W2P.cs](StreamerBot/W2P.cs)**, held by the **W2P Core** action. Every other action only calls one of its methods. The import string is built from **[StreamerBot/Workshop2Playlist.sb.json](StreamerBot/Workshop2Playlist.sb.json)** by **StreamerBot/Build-Export.ps1**, which can also decode an `.sb` file with `-Decode`.
 
-For your own alerts or overlays, the import adds custom triggers under **Custom > Workshop2Playlist**: **W2P Request Added**, **W2P Request Refused** and **W2P Queue Count**.
+For your own alerts or overlays, the import adds custom triggers under **Custom > Workshop2Playlist**: **W2P Request Added**, **W2P Request Refused** and **W2P Queue Count**. They carry `w2pUser`, `w2pReason`, `w2pSource`, `w2pRefunded`, `w2pTrackName`, `w2pAuthor`, `w2pCount`, `w2pWorkshopId` and `w2pId` (the workshop id or zeepki.st level id that was requested). For a single track that was added, `w2pAuthorTime` (author medal time in seconds) and `w2pCreatedAt` (workshop upload date) are filled in too.
 
 ## Stream Deck Setup
 1. Use the [Elgato Marketplace](https://marketplace.elgato.com/product/streamerbot-5c942a07-4bf6-4207-a2f2-f8599c398f2a) to install the Streamer.bot plugin.
@@ -64,7 +64,7 @@ This method requires atleast StreamDeck 6.8, though this was tested and exported
 So this is more complex as it requires coding, but it is possible.<br>
 This is an example script, it can also be found in the examples folder **[workshop2playlist.lua](Examples/workshop2playlist.lua)**<br>
 Also without a mod such as **ChatUtils** the URL would have to be manually typed it currently.<br><br>
-The ZUA function for this is **Workshop2Playlist.AddWorkshopItem(url)** this currently provides no response as the backend request has to operate asynchronous.
+The ZUA function for this is **Workshop2Playlist.AddWorkshopItem(url)** (a Steam Workshop or zeepki.st link) this currently provides no response as the backend request has to operate asynchronous.
 
 ## Commands
 These commands (and their keys) only work while you are hosting an online lobby with the mod enabled.
