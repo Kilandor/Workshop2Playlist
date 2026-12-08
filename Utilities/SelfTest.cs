@@ -2,26 +2,43 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using ZeepkistClient;
 using ZeepkistNetworking;
 
 namespace Workshop2Playlist;
 
 // In-game self-test (Debug builds only): runs scripted scenarios against the real hosted lobby
-// and logs "[SELFTEST] PASS/FAIL" lines to Player.log. Changes the playlist and resets the
-// request queue, so only run it in a test lobby.
+// and logs "[SELFTEST] PASS/FAIL" lines to Player.log. Changes the playlist, the request queue
+// and some settings (restored at the end), so only run it in a test lobby whose playlist doesn't
+// already hold the test tracks.
 internal static class SelfTest
 {
-    // Kilandor's own workshop items: one single track and one pack.
+    // Kilandor's own workshop items: three single tracks and one pack of 9.
     private const string SingleUrl = "https://steamcommunity.com/sharedfiles/filedetails/?id=3482235814";
+    private const string Single2Url = "https://steamcommunity.com/sharedfiles/filedetails/?id=3726718273";
+    private const string Single3Url = "https://steamcommunity.com/sharedfiles/filedetails/?id=3726718524";
     private const string PackUrl = "https://steamcommunity.com/sharedfiles/filedetails/?id=3408894557";
+    private const string ApiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
     private const string TestUser = "w2p_selftest";
+    private const int PackCap = 3;
     // Stay clear of the server's 3s "too fast" playlist-change gap between steps.
     private const int StepGapMs = 3500;
+    // Longer than the pre-download's own 2 minute timeout plus the backend lookup.
+    private const int RequestTimeoutSeconds = 180;
 
+    private static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
     private static bool running;
     private static int passed, failed, skipped;
+    private static string lobbyId;
+
+    // Stops the run: the host left the test lobby, lost control of it, or a request hung.
+    private class AbortTest : Exception
+    {
+        public AbortTest(string message) : base(message) { }
+    }
 
     public static async Task Run()
     {
@@ -32,9 +49,7 @@ internal static class SelfTest
         }
         running = true;
         passed = failed = skipped = 0;
-
-        string url1 = SingleUrl;
-        string url2 = PackUrl;
+        lobbyId = ZeepkistNetwork.CurrentLobby?.ID;
 
         var plugin = Plugin.Instance;
         var core = Plugin.Core;
@@ -43,18 +58,39 @@ internal static class SelfTest
         bool stayOn = plugin.autoQueueStayOn.Value;
         int limit = plugin.maxRequestsPerUser.Value;
         bool packAsOne = plugin.packCountsAsOne.Value;
+        int packLimit = plugin.maxPackLimit.Value;
 
         Log("Starting.");
         try
         {
+            // 0. The test tracks must not be on the playlist yet, or duplicate filtering would
+            //    decide the results. Checked before anything is changed.
+            var single1 = await FixtureUids(SingleUrl);
+            var single2 = await FixtureUids(Single2Url);
+            var single3 = await FixtureUids(Single3Url);
+            var pack = await FixtureUids(PackUrl);
+            EnsureLobby();
+            var present = single1.Concat(single2).Concat(single3).Concat(pack)
+                .Where(uid => Playlist.Any(l => l.UID == uid)).ToList();
+            if (present.Count > 0)
+            {
+                Log($"{present.Count} test track(s) are already on the playlist; load a playlist without them and run again.",
+                    Utilities.LogLevel.Error);
+                Utilities.SendLocalChatMessage("Self-test: load a playlist without the test tracks first.");
+                failed++;
+                return;
+            }
+
             plugin.autoQueueEnabled.Value = true;
             plugin.autoQueueStayOn.Value = false;
             plugin.maxRequestsPerUser.Value = 0;
-            core.resetRequestQueue();
+            plugin.packCountsAsOne.Value = false;
+            plugin.maxPackLimit.Value = PackCap;
+            await OnMain(core.resetRequestQueue);
             await Gap();
 
             // 1. Add a request
-            await AddRequest(url1);
+            await AddRequest(SingleUrl);
             int added = core.debugRequests.Count;
             Check("add: request queued", added > 0, $"queue={added}");
             Check("add: tracks are in the playlist",
@@ -66,7 +102,7 @@ internal static class SelfTest
             }
 
             // 2. Duplicate is rejected
-            await AddRequest(url1);
+            await AddRequest(SingleUrl);
             Check("duplicate: not added again", core.debugRequests.Count == added, $"queue={core.debugRequests.Count}");
 
             // 3. Next lines up the first request
@@ -82,10 +118,13 @@ internal static class SelfTest
             Check("pause: paused", core.debugPaused);
             Check("pause: auto-queue off", !core.debugAutoQueueActive);
             if (Playlist.Count > core.debugRequests.Count)
-                Check("pause: next level is not a request",
-                    core.debugRequests.All(r => r.uid != NextUid()), $"next={NextUid()}");
+            {
+                string next = NextUid();
+                Check("pause: an ordinary track is next",
+                    next != null && core.debugRequests.All(r => r.uid != next), $"next={next ?? "none"}");
+            }
             else
-                Skip("pause: next level is not a request", "playlist has only requests");
+                Skip("pause: an ordinary track is next", "playlist has only requests");
             await Gap();
 
             // 5. Next resumes
@@ -97,39 +136,69 @@ internal static class SelfTest
             // 6. Skip removes the request from queue and playlist
             int before = core.debugRequests.Count;
             string skippedUid = core.debugRequests[0].uid;
+            EnsureLobby();
             await core.skipNextRequestQueue();
             Check("skip: queue shrank", core.debugRequests.Count == before - 1, $"queue={core.debugRequests.Count}");
             Check("skip: track removed from playlist", Playlist.All(l => l.UID != skippedUid));
             await Gap();
 
-            // 7. Reset clears everything
+            // 7a. Reset while auto-queue is running ends it and clears the queue
+            await AddRequest(Single2Url);
+            await OnMain(core.nextRequestQueue);
+            Check("reset (auto-queue): set up", core.debugRequests.Count > 0 && core.debugAutoQueueActive,
+                $"queue={core.debugRequests.Count}, autoQueue={core.debugAutoQueueActive}");
+            await Gap();
             await OnMain(core.resetRequestQueue);
-            Check("reset: queue empty", core.debugRequests.Count == 0);
-            Check("reset: not paused", !core.debugPaused);
-            Check("reset: auto-queue off", !core.debugAutoQueueActive);
+            Check("reset (auto-queue): queue empty", core.debugRequests.Count == 0, $"queue={core.debugRequests.Count}");
+            Check("reset (auto-queue): auto-queue off", !core.debugAutoQueueActive);
             await Gap();
 
-            // 8. A pack adds several tracks, capped at the pack limit
-            await AddRequest(url2);
+            // 7b. Reset while paused with a request waiting clears both
+            await AddRequest(SingleUrl); // removed from the playlist by the skip, so fresh again
+            await OnMain(core.pauseRequests);
+            Check("reset (paused): set up", core.debugRequests.Count > 0 && core.debugPaused,
+                $"queue={core.debugRequests.Count}, paused={core.debugPaused}");
+            await Gap();
+            await OnMain(core.resetRequestQueue);
+            Check("reset (paused): queue empty", core.debugRequests.Count == 0, $"queue={core.debugRequests.Count}");
+            Check("reset (paused): not paused", !core.debugPaused);
+            await Gap();
+
+            // 8. A pack is trimmed to exactly the pack limit, as one request
+            await AddRequest(PackUrl);
             int packTracks = core.debugRequests.Count;
-            int packMax = plugin.maxPackLimit.Value;
-            Check("pack: several tracks added", packTracks > 1, $"queue={packTracks}");
-            Check("pack: capped at max tracks per pack", packTracks <= packMax, $"queue={packTracks}, max={packMax}");
+            Check($"pack: trimmed to the limit of {PackCap}", packTracks == Math.Min(PackCap, pack.Count),
+                $"queue={packTracks}, pack={pack.Count}");
             Check("pack: tracks share one request id", core.debugRequests.Select(r => r.requestId).Distinct().Count() == 1);
             await OnMain(core.resetRequestQueue);
             await Gap();
 
-            // 9. Per-user limit: one request allowed, the second refused
+            // 9. Per-user limit: one request allowed, the second refused because of the limit
             plugin.maxRequestsPerUser.Value = 1;
             plugin.packCountsAsOne.Value = true;
-            await AddRequest(url1);
+            await AddRequest(Single3Url);
             int afterFirst = core.debugRequests.Count;
             Check("limit: first request accepted", afterFirst > 0, $"queue={afterFirst}");
             await Gap();
-            await AddRequest(url2);
-            Check("limit: second request refused", core.debugRequests.Count == afterFirst, $"queue={core.debugRequests.Count}");
+            // The pack still has tracks that aren't on the playlist, so duplicate filtering alone
+            // can't refuse it: if nothing is added, the limit did it.
+            var freshPackTracks = pack.Where(uid => Playlist.All(l => l.UID != uid)).ToList();
+            if (freshPackTracks.Count == 0)
+                Skip("limit: second request refused by the limit", "no pack tracks left that aren't on the playlist");
+            else
+            {
+                await AddRequest(PackUrl);
+                Check("limit: second request refused by the limit",
+                    core.debugRequests.Count == afterFirst && freshPackTracks.All(uid => Playlist.All(l => l.UID != uid)),
+                    $"queue={core.debugRequests.Count}");
+            }
             await OnMain(core.resetRequestQueue);
             await Gap();
+        }
+        catch (AbortTest e)
+        {
+            failed++;
+            Log("Stopped: " + e.Message, Utilities.LogLevel.Error);
         }
         catch (Exception e)
         {
@@ -138,12 +207,22 @@ internal static class SelfTest
         }
         finally
         {
+            // Don't hand the settings back or allow another run while a test request is still
+            // being processed.
+            var drainUntil = DateTime.UtcNow.AddMinutes(5);
+            if (core.debugBusy)
+                Log("Waiting for a test request to finish before restoring settings.", Utilities.LogLevel.Warning);
+            while (core.debugBusy && DateTime.UtcNow < drainUntil)
+                await Task.Delay(500);
+            await MainThread.Switch();
+
             plugin.autoQueueEnabled.Value = autoQueue;
             plugin.autoQueueStayOn.Value = stayOn;
             plugin.maxRequestsPerUser.Value = limit;
             plugin.packCountsAsOne.Value = packAsOne;
+            plugin.maxPackLimit.Value = packLimit;
             running = false;
-            string summary = $"Done: {passed} passed, {failed} failed, {skipped} skipped.";
+            string summary = $"Done: {passed} passed, {failed} failed, {skipped} skipped. The test tracks stay on the playlist; load a fresh playlist before running again.";
             Log(summary, failed > 0 ? Utilities.LogLevel.Error : Utilities.LogLevel.Info);
             Utilities.SendLocalChatMessage("W2P self-test " + summary);
         }
@@ -158,25 +237,47 @@ internal static class SelfTest
         return i >= 0 && i < lobby.Playlist.Count ? lobby.Playlist[i].UID : null;
     }
 
+    // Every step runs in the lobby the test started in, while still hosting it.
+    private static void EnsureLobby()
+    {
+        if (!Utilities.CanControlPlaylist() || ZeepkistNetwork.CurrentLobby?.ID != lobbyId)
+            throw new AbortTest("no longer hosting the lobby the test started in");
+    }
+
+    // The level UIDs a workshop item resolves to, from the same backend the mod uses.
+    private static async Task<List<string>> FixtureUids(string url)
+    {
+        string body = await http.GetStringAsync(ApiUrlBase + Uri.EscapeDataString(url));
+        await MainThread.Switch();
+        var data = JObject.Parse(body);
+        var levels = data["levels"] as JArray;
+        if ((string)data["status"] != "success" || levels == null || levels.Count == 0)
+            throw new AbortTest("the backend returned no levels for " + url);
+        return levels.Select(l => l["UID"]?.ToString()).Where(uid => !string.IsNullOrEmpty(uid)).ToList();
+    }
+
     // Queues a request as Streamer.bot would (without redemption ids, so nothing is refunded)
-    // and waits until it has been processed.
+    // and waits until it has been processed. A request that doesn't finish stops the test.
     private static async Task AddRequest(string url)
     {
         await MainThread.Switch();
+        EnsureLobby();
         Plugin.Core.queueWorkshopItem(url, TestUser);
-        var deadline = DateTime.UtcNow.AddSeconds(90);
+        var deadline = DateTime.UtcNow.AddSeconds(RequestTimeoutSeconds);
         do
         {
             await Task.Delay(250);
             await MainThread.Switch();
         } while (Plugin.Core.debugBusy && DateTime.UtcNow < deadline);
         if (Plugin.Core.debugBusy)
-            Log("Request still processing after 90s.", Utilities.LogLevel.Warning);
+            throw new AbortTest($"request still processing after {RequestTimeoutSeconds}s: {url}");
+        EnsureLobby();
     }
 
     private static async Task OnMain(Action action)
     {
         await MainThread.Switch();
+        EnsureLobby();
         action();
     }
 
@@ -184,6 +285,7 @@ internal static class SelfTest
     {
         await Task.Delay(StepGapMs);
         await MainThread.Switch();
+        EnsureLobby();
     }
 
     private static void Check(string name, bool ok, string detail = null)
