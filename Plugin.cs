@@ -59,6 +59,9 @@ public class Plugin : BaseUnityPlugin
         ChatCommandApi.RegisterLocalChatCommand<NextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<ToggleShuffle>();
         ChatCommandApi.RegisterLocalChatCommand<PauseRequests>();
+#if DEBUG
+        ChatCommandApi.RegisterLocalChatCommand<SelfTestCommand>();
+#endif
         
         RacingApi.LevelLoaded += Core.levelLoaded;
         ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
