@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -41,6 +42,7 @@ public class CPHInline
         { "duplicate", "@{user} That track is already on the playlist.{refund}" },
         { "limit", "@{user} You already have the most requests allowed waiting.{refund}" },
         { "lobby", "@{user} The host left the lobby before your request was added.{refund}" },
+        { "offline", "@{user} Track requests can't be added right now.{refund}" },
         { "invalid", "@{user} That doesn't look like a Steam Workshop link. Please try again.{refund}" },
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
         { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a workshop link." },
@@ -228,12 +230,8 @@ public class CPHInline
     public bool QueuePause() { return SendControl("pauseRequests"); }
     public bool ToggleShuffle() { return SendControl("toggleShuffle"); }
 
-    public bool QueueReset()
-    {
-        SendControl("queueReset");
-        ShowQueueCount(0);
-        return true;
-    }
+    // The mod reports the new count (UpdateTrackQueueCount) once it has actually cleared the queue.
+    public bool QueueReset() { return SendControl("queueReset"); }
 
     private bool SendControl(string action)
     {
@@ -421,8 +419,12 @@ public class CPHInline
                 break;
             default:
             {
+                // A note about the last answer (e.g. a removed reward), shown once.
+                string notice = (string)state["notice"];
                 state = new JObject { ["step"] = "menu" };
                 var lines = new StringBuilder();
+                if (!string.IsNullOrEmpty(notice))
+                    lines.Append(notice).Append("\n\n");
                 lines.Append("Track request rewards:\n");
                 var rewards = (JObject)config["rewards"];
                 if (!rewards.HasValues)
@@ -462,6 +464,17 @@ public class CPHInline
         string step = (string)state["step"] ?? "menu";
         string input = Arg("w2pInput").Trim();
         string next = "menu";
+
+        // The prompt this answers was shown too long ago (or its state is gone): the list it
+        // showed may be out of date, so don't act on the answer, just show the menu again.
+        if (step == "expired")
+        {
+            state = new JObject { ["step"] = "menu", ["notice"] = "Setup timed out, so that answer wasn't used." };
+            SaveSetupState(state);
+            CPH.SetGlobalVar(SetupContinueVar, true, false);
+            CPH.RunAction(SetupAction, false);
+            return true;
+        }
 
         // Streamer.bot's input dialog treats an empty answer like Cancel, so "0" is the way back.
         // From a list or a setting it returns to the menu without changing anything.
@@ -503,8 +516,28 @@ public class CPHInline
                 var rewards = (JObject)config["rewards"];
                 if (step == "remove")
                 {
+                    // Turn the reward off on Twitch first, or viewers could still redeem it with
+                    // nothing here to add or refund their request.
+                    string title = RewardTitle(rewardId, RewardConfig(config, rewardId));
+                    bool pause = (string)config["rewardMethod"] == "pause";
+                    try
+                    {
+                        if (pause)
+                            CPH.PauseReward(rewardId);
+                        else
+                            CPH.DisableReward(rewardId);
+                    }
+                    catch (Exception e)
+                    {
+                        CPH.LogWarn("[W2P] Couldn't turn off reward " + rewardId + ": " + e.Message);
+                        state["notice"] = "Couldn't " + (pause ? "pause " : "disable ") + title
+                                          + " on Twitch, so it was kept. Try again, or turn it off on Twitch first.";
+                        break;
+                    }
                     rewards.Remove(rewardId);
                     SaveConfig(config);
+                    state["notice"] = "Removed " + title + ". It's now " + (pause ? "paused" : "disabled")
+                                      + " on Twitch.";
                     break;
                 }
                 if (step == "add")
@@ -566,20 +599,23 @@ public class CPHInline
     private JObject SetupState()
     {
         string json = CPH.GetGlobalVar<string>(SetupStateVar, false);
+        // "expired" opens the menu like an unknown step, and SetupAnswer won't act on its answer.
         if (string.IsNullOrEmpty(json))
-            return new JObject { ["step"] = "menu" };
+            return new JObject { ["step"] = "expired" };
         try
         {
             var state = JObject.Parse(json);
-            // A setup left open for a long time starts over at the menu.
+            // A setup left open for a long time starts over at the menu. RoundtripKind keeps the
+            // saved time in UTC; a plain parse would shift it to local time.
             DateTime started;
-            if (!DateTime.TryParse((string)state["time"], out started) || DateTime.UtcNow - started > TimeSpan.FromMinutes(15))
-                return new JObject { ["step"] = "menu" };
+            if (!DateTime.TryParse((string)state["time"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out started)
+                || DateTime.UtcNow - started.ToUniversalTime() > TimeSpan.FromMinutes(15))
+                return new JObject { ["step"] = "expired" };
             return state;
         }
         catch (JsonException)
         {
-            return new JObject { ["step"] = "menu" };
+            return new JObject { ["step"] = "expired" };
         }
     }
 

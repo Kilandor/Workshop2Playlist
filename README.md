@@ -37,7 +37,7 @@ The commands are disabled by the import, so enable the ones you use again.
 7. Now go to Commands and enable the **!w2ptoggle** command. It's set to allow moderators, you can use **!w2ptoggle**, **!toggletrackrequest** or **!ttr**. Track requests are auto-disabled on start-up or on starting a stream.
 8. Simply use **!ttr** to enable it and try it out
 
-Viewers can type a workshop link on its own or inside a sentence; the mod finds the link. Invalid links, duplicates and requests over the per-user limit are refunded with a chat message saying why.
+Viewers can type a workshop link on its own or inside a sentence; the mod finds the link. Invalid links, duplicates, requests from a viewer who already has the most requests allowed waiting, and requests that arrive while you aren't hosting are refunded with a chat message saying why. A pack is added as long as the viewer has at least one request slot left: if it's trimmed to fit their remaining slots, the reward is still charged.
 
 ### How it's built
 All of the Streamer.bot logic is one C# file, **[StreamerBot/W2P.cs](StreamerBot/W2P.cs)**, held by the **W2P Core** action. Every other action only calls one of its methods. The import string is built from **[StreamerBot/Workshop2Playlist.sb.json](StreamerBot/Workshop2Playlist.sb.json)** by **StreamerBot/Build-Export.ps1**, which can also decode an `.sb` file with `-Decode`.

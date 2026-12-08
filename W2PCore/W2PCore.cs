@@ -105,40 +105,22 @@ public class W2PCore
         }
 
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
-        // Accept the link anywhere in the text, in any of Steam's URL forms.
-        workshopUrl = RequestInfo.FindWorkshopUrl(workshopUrl) ?? workshopUrl?.Trim() ?? "";
+        // Accept the link anywhere in the text, in any of Steam's URL forms. A v2 request is
+        // what the viewer typed, so it needs a real Workshop link; v1 and local callers pass a
+        // URL that was already picked out, so it's used as given if it isn't in a known form.
+        string foundUrl = RequestInfo.FindWorkshopUrl(workshopUrl);
+        workshopUrl = foundUrl ?? workshopUrl?.Trim() ?? "";
         string requestWorkshopId = null;
-        if (Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
+        if ((foundUrl != null || request.Version < 2) && Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
             requestWorkshopId = HttpUtility.ParseQueryString(uri.Query)["id"];
 
-        // Build payload for Streamer.bot
-        var argsObj = new JObject
-        {
-            ["v"] = 2,
-            ["user"] = user,
-            ["rewardId"] = request.RewardId,
-            ["redemptionId"] = request.RedemptionId,
-            ["source"] = request.Source,
-            ["workshopId"] = requestWorkshopId
-        };
-
-        var redemptionPayload = new JObject
-        {
-            ["request"] = "DoAction",
-            ["action"] = new JObject { ["name"] = "W2PHandleRedmptionStatus" },
-            ["args"] = argsObj
-        };
+        var argsObj = statusArgs(request, requestWorkshopId);
 
         // Tell Streamer.bot the request failed so it can be refunded. Every failure carries a
         // reason; "error" covers anything without a more specific one.
         void sendRedemptionFailure()
         {
-            if (!request.ReportsBack)
-                return;
-            argsObj["status"] = false;
-            if (argsObj["reason"] == null)
-                argsObj["reason"] = "error";
-            ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
+            sendStatus(request, argsObj, false, argsObj["reason"]?.ToString() ?? "error");
         }
 
         // Still hosting the lobby the request came in for (checked before starting and before adding).
@@ -156,6 +138,16 @@ public class W2PCore
         if (rejectIfLeftLobby())
             return false;
 
+        // A request without a link is invalid whatever the user's limit, so check it first.
+        if (string.IsNullOrEmpty(requestWorkshopId))
+        {
+            Utilities.Log("Invalid workshop URL: "+workshopUrl, Utilities.LogLevel.Error);
+            Utilities.sendMessenger("Invalid workshop URL.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            argsObj["reason"] = "invalid";
+            sendRedemptionFailure();
+            return false;
+        }
+
         // Per-user limit: how many more tracks this user may have waiting (null = unlimited).
         int? userSlots = remainingUserSlots(request.UserKey);
         if (userSlots == 0)
@@ -163,15 +155,6 @@ public class W2PCore
             Utilities.Log($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}); rejected {workshopUrl}", Utilities.LogLevel.Info);
             Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
             argsObj["reason"] = "limit";
-            sendRedemptionFailure();
-            return false;
-        }
-
-        if (string.IsNullOrEmpty(requestWorkshopId))
-        {
-            Utilities.Log("Invalid workshop URL: "+workshopUrl, Utilities.LogLevel.Error);
-            Utilities.sendMessenger("Invalid workshop URL.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
-            argsObj["reason"] = "invalid";
             sendRedemptionFailure();
             return false;
         }
@@ -335,12 +318,11 @@ public class W2PCore
                     onRequestAdded();
                     if (request.ReportsBack)
                     {
-                        argsObj["status"] = true;
                         argsObj["queueCount"] = requestQueue.Count;
                         argsObj["count"] = levels.Count;
                         argsObj["trackName"] = lastTrack;
                         argsObj["author"] = lastAuthor;
-                        ZtreamerBot.UDPBroadcast.Send(redemptionPayload);
+                        sendStatus(request, argsObj, true);
                     }
                     return true;
                 }
@@ -970,6 +952,45 @@ public class W2PCore
                 relineMenuNextUid = menuNextUid;
             }
         }
+    }
+
+    // The W2PHandleRedmptionStatus arguments for a request; filled in further as it's handled.
+    private static JObject statusArgs(RequestInfo request, string workshopId)
+    {
+        return new JObject
+        {
+            ["v"] = 2,
+            ["user"] = request.User,
+            ["rewardId"] = request.RewardId,
+            ["redemptionId"] = request.RedemptionId,
+            ["source"] = request.Source,
+            ["workshopId"] = workshopId
+        };
+    }
+
+    private static void sendStatus(RequestInfo request, JObject argsObj, bool added, string reason = null)
+    {
+        if (!added && !request.ReportsBack)
+            return;
+        argsObj["status"] = added;
+        if (reason != null)
+            argsObj["reason"] = reason;
+        ZtreamerBot.UDPBroadcast.Send(new JObject
+        {
+            ["request"] = "DoAction",
+            ["action"] = new JObject { ["name"] = "W2PHandleRedmptionStatus" },
+            ["args"] = argsObj
+        });
+    }
+
+    /// <summary>
+    /// Refuses a request that arrived while the mod can't take it (turned off, or not hosting),
+    /// so Streamer.bot can refund it instead of leaving it waiting.
+    /// </summary>
+    public static void refuseUnavailable(RequestInfo request)
+    {
+        Utilities.Log($"Not hosting or turned off; refusing the request from {request.User}", Utilities.LogLevel.Info);
+        sendStatus(request, statusArgs(request, null), false, "offline");
     }
 
     public void updateRequestQueueCount()

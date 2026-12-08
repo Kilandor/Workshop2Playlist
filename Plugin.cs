@@ -174,7 +174,10 @@ public class Plugin : BaseUnityPlugin
     private static void HandleStreamerbotMessage(string json)
     {
         if (!Utilities.CanControlPlaylist())
+        {
+            refuseIfRequest(json);
             return;
+        }
     
         Utilities.Log($"Received StreamerBot message: {json}", Utilities.LogLevel.Debug);
         try
@@ -225,6 +228,23 @@ public class Plugin : BaseUnityPlugin
     }
     
     
+    // A request that can't be taken still gets an answer, so Streamer.bot can refund it.
+    // Controls (next, skip, ...) are just ignored.
+    private static void refuseIfRequest(string json)
+    {
+        try
+        {
+            var parsed = JObject.Parse(json);
+            string action = parsed["action"]?.ToString();
+            if (parsed["type"]?.ToString() == "workshop2playlist" && (action == "addRequest" || action == "addWorkshopItem"))
+                W2PCore.refuseUnavailable(RequestInfo.FromStreamerbot(parsed));
+        }
+        catch (Exception ex)
+        {
+            Utilities.Log($"Failed to read StreamerBot message: {ex}", Utilities.LogLevel.Debug);
+        }
+    }
+
     private static bool KeyPressed(ConfigEntry<KeyCode> key)
     {
         return key.Value != KeyCode.None && Input.GetKeyDown(key.Value);

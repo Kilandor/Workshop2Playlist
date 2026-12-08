@@ -90,7 +90,8 @@ public class RequestInfo
     }
 
     private static readonly Regex SteamWorkshopLink = new Regex(
-        @"https?://(?:www\.)?steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/\S*?[?&]id=(\d+)",
+        // The id has to be in the query: [^\s#] stops at a fragment, so "#?id=1" doesn't count.
+        @"https?://(?:www\.)?steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/[^\s#]*?[?&]id=(\d+)",
         RegexOptions.IgnoreCase);
 
     /// <summary>
