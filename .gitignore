@@ -367,8 +367,8 @@ logo.png
 
 logo.pxz
 
-# Local backend test files
-Backend/
+# Backend: server-specific config
+Backend/config.php
 
 # Private local notes
 FUTURE_FEATURES.md
