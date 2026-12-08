@@ -38,6 +38,12 @@
   </ItemGroup>
     
   <ItemGroup>
+    <!-- Streamer.bot code: compiled by Streamer.bot itself, packed into Examples\Workshop2Playlist.sb. -->
+    <Compile Remove="StreamerBot\**" />
+    <None Include="StreamerBot\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Reference Include="ZtreamerBot">
         <HintPath>..\ZtreamerBot\bin\Release\net472\ZtreamerBot.dll</HintPath>
         <Private>false</Private>

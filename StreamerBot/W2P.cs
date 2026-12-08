@@ -1,0 +1,983 @@
+// Workshop2Playlist for Streamer.bot: the shared code module.
+//
+// This is the "Execute C# Code" sub-action named `W2P` in the "W2P Core" action. Every other
+// Workshop2Playlist action is a trigger plus an "Execute C# Method" sub-action that calls one
+// public method here. Streamer.bot requires those methods to be `public bool` with no
+// parameters, so everything comes in through the action's arguments.
+//
+// Streamer.bot only relays between Twitch and the mod. The mod decides what happens to a
+// request (finding the link, duplicates, limits, order) and reports back by running the
+// W2PHandleRedmptionStatus and UpdateTrackQueueCount actions; this code turns that into
+// fulfils, refunds and chat replies.
+//
+// Settings live in one persisted global, `w2p_config` (JSON), so re-importing an update never
+// loses them. Run the "** W2P Setup" action's test trigger to change them.
+//
+// References: mscorlib.dll, System.dll, Newtonsoft.Json.dll
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+public class CPHInline
+{
+    private const string ConfigVar = "w2p_config";
+    private const string SetupStateVar = "w2p_setup_state";
+    private const string SetupContinueVar = "w2p_setup_continue";
+    private const string SetupAction = "** W2P Setup";
+    private const string TriggerCategory = "Workshop2Playlist";
+    private const int ProtocolVersion = 2;
+
+    // Chat replies, keyed by the reason codes the mod sends. {refund} becomes
+    // " You have been refunded." when a channel point redeem was refunded.
+    private static readonly Dictionary<string, string> DefaultMessages = new Dictionary<string, string>
+    {
+        { "added", "@{user} Thanks! {track} by {author} has been added." },
+        { "addedPack", "@{user} Thanks! {count} tracks by {author} have been added." },
+        { "duplicate", "@{user} That track is already on the playlist.{refund}" },
+        { "limit", "@{user} You already have the most requests allowed waiting.{refund}" },
+        { "lobby", "@{user} The host left the lobby before your request was added.{refund}" },
+        { "offline", "@{user} Track requests can't be added right now.{refund}" },
+        { "noResponse", "@{user} The game didn't respond, so your request wasn't added.{refund}" },
+        { "invalid", "@{user} That doesn't look like a Steam Workshop link. Please try again.{refund}" },
+        { "error", "@{user} There was a problem adding your request{id}.{refund}" },
+        { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a workshop link." },
+        { "requestsOff", "Track requests are now disabled." },
+        { "rewardsFailed", "Couldn't turn {state} on Twitch: {details}" },
+    };
+
+    // Per-reward settings offered in setup. Each one is sent to the mod in "options"; a setting
+    // that isn't set uses the mod's own config. Add an entry here to offer a new setting.
+    private class RewardSetting
+    {
+        public string Key;
+        public string Question;
+        public string Kind; // "bool"
+    }
+
+    private static readonly RewardSetting[] RewardSettings =
+    {
+        new RewardSetting
+        {
+            Key = "randomPack",
+            Question = "When a pack has more tracks than the limit, pick them at random?",
+            Kind = "bool"
+        },
+    };
+
+    public bool Execute()
+    {
+        return true;
+    }
+
+    // Runs when the code is compiled (Streamer.bot start with precompile on).
+    public void Init()
+    {
+        CPH.RegisterCustomTrigger("W2P Request Added", "w2p_request_added", new[] { TriggerCategory });
+        CPH.RegisterCustomTrigger("W2P Request Refused", "w2p_request_refused", new[] { TriggerCategory });
+        CPH.RegisterCustomTrigger("W2P Queue Count", "w2p_queue_count", new[] { TriggerCategory });
+        SaveConfig(LoadConfig());
+    }
+
+    // ---------------------------------------------------------------- requests
+
+    // Twitch channel reward redemption (any reward; only W2P rewards are handled).
+    public bool OnRedeem()
+    {
+        string rewardId = Arg("rewardId");
+        JObject reward = RewardConfig(LoadConfig(), rewardId);
+        if (reward == null)
+            return true;
+
+        JObject payload = RequestPayload("reward", Arg("rawInput"));
+        payload["rewardId"] = rewardId;
+        payload["redemptionId"] = Arg("redemptionId");
+        payload["options"] = RewardOptions(reward);
+        // Watch first, so an acknowledgement that comes back straight away isn't missed (and a
+        // send that fails is still refunded).
+        WatchRedemption(rewardId, Arg("redemptionId"), FirstNonEmpty(Arg("user"), Arg("userName")));
+        SendToMod(payload);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- no-reply fallback
+    //
+    // A redeem the mod never answers (game closed, mod not loaded, packet lost) is refunded.
+    // The mod acknowledges a request as soon as it arrives, then reports the result once it has
+    // been handled, which can take a while (backend lookup, download, other requests ahead).
+
+    // No acknowledgement within this time: the game isn't there.
+    private static readonly TimeSpan AckTimeout = TimeSpan.FromSeconds(20);
+    // Acknowledged but no result within this time: the game was closed before it was handled.
+    private static readonly TimeSpan ResultTimeout = TimeSpan.FromMinutes(15);
+
+    private class PendingRedeem
+    {
+        public string RewardId;
+        public string User;
+        public DateTime Deadline;
+    }
+
+    private static readonly object PendingLock = new object();
+    private static readonly Dictionary<string, PendingRedeem> Pending = new Dictionary<string, PendingRedeem>();
+    // Redemptions being refunded, or refunded, for no reply: a late answer from the mod isn't
+    // acted on. One whose refund failed is taken out again, so a late answer can still settle it.
+    // (A Dictionary, not HashSet: the W2P Core action only references mscorlib and System.)
+    private static readonly Dictionary<string, bool> TimedOut = new Dictionary<string, bool>();
+
+    private void WatchRedemption(string rewardId, string redemptionId, string user)
+    {
+        if (rewardId == "" || redemptionId == "")
+            return;
+        lock (PendingLock)
+            Pending[redemptionId] = new PendingRedeem { RewardId = rewardId, User = user, Deadline = DateTime.UtcNow + AckTimeout };
+        System.Threading.Tasks.Task.Run(() => WaitForReply(redemptionId));
+    }
+
+    private async System.Threading.Tasks.Task WaitForReply(string redemptionId)
+    {
+        while (true)
+        {
+            TimeSpan wait;
+            PendingRedeem entry;
+            lock (PendingLock)
+            {
+                if (!Pending.TryGetValue(redemptionId, out entry))
+                    return; // answered
+                wait = entry.Deadline - DateTime.UtcNow;
+                if (wait <= TimeSpan.Zero)
+                {
+                    Pending.Remove(redemptionId);
+                    TimedOut[redemptionId] = true;
+                }
+            }
+            if (wait > TimeSpan.Zero)
+            {
+                await System.Threading.Tasks.Task.Delay(wait);
+                continue;
+            }
+
+            bool refunded = false;
+            try
+            {
+                CPH.LogWarn("[W2P] No reply from the game for redemption " + redemptionId + "; refunding it");
+                refunded = CPH.TwitchRedemptionCancel(entry.RewardId, redemptionId);
+            }
+            catch (Exception e)
+            {
+                CPH.LogWarn("[W2P] Refunding unanswered redemption " + redemptionId + " failed: " + e);
+            }
+            if (!refunded)
+            {
+                // Leave it to a late answer from the mod (if one comes) to fulfil or refund it.
+                CPH.LogWarn("[W2P] Couldn't refund redemption " + redemptionId + "; a late reply from the game will still settle it");
+                lock (PendingLock)
+                    TimedOut.Remove(redemptionId);
+                return;
+            }
+
+            try
+            {
+                if (entry.User != "")
+                    Say("noResponse", new Dictionary<string, string>
+                    {
+                        { "user", entry.User },
+                        { "refund", " You have been refunded." },
+                    });
+                CPH.TriggerCodeEvent("w2p_request_refused", new Dictionary<string, object>
+                {
+                    { "w2pUser", entry.User },
+                    { "w2pReason", "noResponse" },
+                    { "w2pSource", "reward" },
+                    { "w2pRefunded", true },
+                    { "w2pTrackName", "" },
+                    { "w2pAuthor", "" },
+                    { "w2pCount", 0 },
+                    { "w2pWorkshopId", "" },
+                });
+            }
+            catch (Exception e)
+            {
+                CPH.LogWarn("[W2P] Announcing the refund of redemption " + redemptionId + " failed: " + e);
+            }
+            return;
+        }
+    }
+
+    // The mod got the request: give it time to finish.
+    private static void Acknowledged(string redemptionId)
+    {
+        lock (PendingLock)
+        {
+            PendingRedeem entry;
+            if (Pending.TryGetValue(redemptionId, out entry))
+                entry.Deadline = DateTime.UtcNow + ResultTimeout;
+        }
+    }
+
+    // The mod sent the result. False if the redemption was already refunded for no reply.
+    private static bool Answered(string redemptionId)
+    {
+        lock (PendingLock)
+        {
+            Pending.Remove(redemptionId);
+            return !TimedOut.Remove(redemptionId);
+        }
+    }
+
+    // Tip (with the link in the tip message) or the request chat command. Off by default.
+    public bool OnExtraRequest()
+    {
+        JObject payload;
+        if (HasArg("tipMessage"))
+        {
+            payload = RequestPayload("tip", Arg("tipMessage"));
+            string tipper = Arg("tipUsername");
+            payload["user"] = new JObject { ["id"] = "", ["login"] = tipper, ["name"] = tipper };
+        }
+        else
+        {
+            payload = RequestPayload("command", Arg("rawInput"));
+        }
+        SendToMod(payload);
+        return true;
+    }
+
+    private JObject RequestPayload(string source, string text)
+    {
+        return new JObject
+        {
+            ["type"] = "workshop2playlist",
+            ["v"] = ProtocolVersion,
+            ["action"] = "addRequest",
+            ["value"] = (text ?? "").Trim(),
+            ["source"] = source,
+            ["user"] = new JObject
+            {
+                ["id"] = Arg("userId"),
+                ["login"] = Arg("userName"),
+                ["name"] = FirstNonEmpty(Arg("user"), Arg("userName"))
+            }
+        };
+    }
+
+    private static JObject RewardOptions(JObject reward)
+    {
+        var options = new JObject();
+        foreach (RewardSetting setting in RewardSettings)
+        {
+            JToken value = reward[setting.Key];
+            if (value != null && value.Type != JTokenType.Null)
+                options[setting.Key] = value;
+        }
+        return options;
+    }
+
+    // ---------------------------------------------------------------- from the mod
+
+    // Run by the mod (as the W2PHandleRedmptionStatus action) when a request was added or refused.
+    public bool OnModStatus()
+    {
+        string user = Arg("user");
+        string rewardId = Arg("rewardId");
+        string redemptionId = Arg("redemptionId");
+        string source = Arg("source");
+        bool added = ArgBool("status");
+
+        // v2 mods acknowledge a request as soon as it arrives; the result follows later.
+        if (ArgBool("ack"))
+        {
+            Acknowledged(redemptionId);
+            return true;
+        }
+
+        // Mods before protocol v2 don't send a source; they only report reward redemptions.
+        bool isRedeem = source == "reward" || (source == "" && rewardId != "" && redemptionId != "");
+
+        // Already refunded because the game took too long: don't fulfil, cancel or announce it now.
+        if (isRedeem && redemptionId != "" && !Answered(redemptionId))
+        {
+            CPH.LogWarn("[W2P] Late reply for redemption " + redemptionId + " (already refunded); added=" + added);
+            return true;
+        }
+
+        bool refunded = false;
+        if (isRedeem && rewardId != "" && redemptionId != "")
+        {
+            if (added)
+                CPH.TwitchRedemptionFulfill(rewardId, redemptionId);
+            else
+                refunded = CPH.TwitchRedemptionCancel(rewardId, redemptionId);
+        }
+
+        string reason = added ? "added" : FirstNonEmpty(Arg("reason"), "error");
+        int count = ArgInt("count", 1);
+        string key = added && count > 1 ? "addedPack" : reason;
+        if (!added && !DefaultMessages.ContainsKey(key))
+            key = "error";
+
+        if (user != "")
+        {
+            string workshopId = Arg("workshopId");
+            Say(key, new Dictionary<string, string>
+            {
+                { "user", user },
+                { "track", FirstNonEmpty(Arg("trackName"), "your track") },
+                { "author", FirstNonEmpty(Arg("author"), "unknown") },
+                { "count", count.ToString() },
+                { "id", workshopId != "" ? " (ID " + workshopId + ")" : "" },
+                { "refund", refunded ? " You have been refunded." : "" },
+            });
+        }
+
+        CPH.TriggerCodeEvent(added ? "w2p_request_added" : "w2p_request_refused", new Dictionary<string, object>
+        {
+            { "w2pUser", user },
+            { "w2pReason", reason },
+            { "w2pSource", source },
+            { "w2pRefunded", refunded },
+            { "w2pTrackName", Arg("trackName") },
+            { "w2pAuthor", Arg("author") },
+            { "w2pCount", count },
+            { "w2pWorkshopId", Arg("workshopId") },
+        });
+
+        if (added && HasArg("queueCount"))
+            ShowQueueCount(ArgInt("queueCount", 0));
+        return true;
+    }
+
+    // Run by the mod (as the UpdateTrackQueueCount action) whenever the request queue changes.
+    public bool OnQueueCount()
+    {
+        ShowQueueCount(ArgInt("queueCount", 0));
+        return true;
+    }
+
+    private void ShowQueueCount(int count)
+    {
+        string button = (string)LoadConfig()["streamDeckButton"] ?? "";
+        if (button != "")
+            CPH.StreamDeckSetValue(button, count.ToString());
+        CPH.TriggerCodeEvent("w2p_queue_count", new Dictionary<string, object> { { "w2pQueueCount", count } });
+    }
+
+    // ---------------------------------------------------------------- queue control
+
+    public bool QueueNext() { return SendControl("queueNext"); }
+    public bool QueueSkip() { return SendControl("queueSkipNext"); }
+    public bool QueuePause() { return SendControl("pauseRequests"); }
+    public bool ToggleShuffle() { return SendControl("toggleShuffle"); }
+
+    // The mod reports the new count (UpdateTrackQueueCount) once it has actually cleared the queue.
+    public bool QueueReset() { return SendControl("queueReset"); }
+
+    private bool SendControl(string action)
+    {
+        SendToMod(new JObject
+        {
+            ["type"] = "workshop2playlist",
+            ["v"] = ProtocolVersion,
+            ["action"] = action,
+            ["value"] = "",
+            ["user"] = FirstNonEmpty(Arg("user"), Arg("userName"))
+        });
+        return true;
+    }
+
+    private void SendToMod(JObject payload)
+    {
+        int port = (int?)LoadConfig()["modPort"] ?? 12333;
+        byte[] data = Encoding.UTF8.GetBytes(payload.ToString(Formatting.None));
+        using (var udp = new UdpClient())
+        {
+            udp.EnableBroadcast = true;
+            udp.Send(data, data.Length, new IPEndPoint(IPAddress.Broadcast, port));
+        }
+        CPH.LogDebug("[W2P] Sent to mod: " + payload.ToString(Formatting.None));
+    }
+
+    // ---------------------------------------------------------------- rewards on / off
+
+    public bool RewardsOn()
+    {
+        Say("requestsOn", null);
+        ReportRewardFailures(SetRewards(true), true);
+        return true;
+    }
+
+    public bool RewardsOff()
+    {
+        Say("requestsOff", null);
+        ReportRewardFailures(SetRewards(false), false);
+        return true;
+    }
+
+    // Any W2P reward currently usable means requests are on, so toggling turns them all off.
+    public bool RewardsToggle()
+    {
+        JObject config = LoadConfig();
+        bool anyOn = false;
+        foreach (var reward in CPH.TwitchGetRewards())
+        {
+            if (RewardConfig(config, reward.Id) != null && reward.Enabled && !reward.Paused)
+            {
+                anyOn = true;
+                break;
+            }
+        }
+        Say(anyOn ? "requestsOff" : "requestsOn", null);
+        ReportRewardFailures(SetRewards(!anyOn), !anyOn);
+        return true;
+    }
+
+    // Streamer.bot start and stream online: requests start off. Failures are only logged.
+    public bool OnStartup()
+    {
+        SetRewards(false);
+        return true;
+    }
+
+    // Turns every W2P reward on or off; returns one line per reward that didn't change.
+    private List<string> SetRewards(bool on)
+    {
+        JObject config = LoadConfig();
+        bool pause = (string)config["rewardMethod"] == "pause";
+        var failures = new List<string>();
+        foreach (var property in ((JObject)config["rewards"]).Properties())
+        {
+            string problem = SetRewardState(property.Name, on, pause);
+            if (problem != null)
+                failures.Add(RewardTitle(property.Name, (JObject)property.Value) + " (" + problem + ")");
+        }
+        return failures;
+    }
+
+    private void ReportRewardFailures(List<string> failures, bool on)
+    {
+        if (failures.Count == 0)
+            return;
+        Say("rewardsFailed", new Dictionary<string, string>
+        {
+            { "state", on ? "on" : "off" },
+            { "details", string.Join("; ", failures) },
+        });
+    }
+
+    private Streamer.bot.Plugin.Interface.TwitchReward FindReward(string rewardId)
+    {
+        foreach (var reward in CPH.TwitchGetRewards())
+            if (reward.Id == rewardId)
+                return reward;
+        return null;
+    }
+
+    private const string RewardNotFound = "not found on Twitch";
+
+    private static bool InState(Streamer.bot.Plugin.Interface.TwitchReward reward, bool on, bool pause)
+    {
+        if (on)
+            return reward.Enabled && !reward.Paused;
+        return pause ? reward.Paused : !reward.Enabled;
+    }
+
+    // Turns one reward on, or off by pausing or disabling it, then checks Twitch actually made the
+    // change: Streamer.bot's reward calls don't report failures. Returns null when it worked,
+    // otherwise why not.
+    private string SetRewardState(string rewardId, bool on, bool pause)
+    {
+        var reward = FindReward(rewardId);
+        if (reward == null)
+            return RewardNotFound;
+        // Already as wanted (e.g. turned off by hand): fine even if Streamer.bot can't change it.
+        if (InState(reward, on, pause))
+            return null;
+        if (!reward.IsOurs)
+            return "made outside Streamer.bot, so Twitch won't let Streamer.bot change it; recreate it in Streamer.bot";
+        try
+        {
+            if (on)
+            {
+                CPH.UnPauseReward(rewardId);
+                CPH.EnableReward(rewardId);
+            }
+            else if (pause)
+                CPH.PauseReward(rewardId);
+            else
+                CPH.DisableReward(rewardId);
+        }
+        catch (Exception e)
+        {
+            CPH.LogWarn("[W2P] Changing reward " + rewardId + " failed: " + e);
+            return e.Message;
+        }
+        // Give Twitch a moment to apply it.
+        for (int i = 0; i < 6; i++)
+        {
+            System.Threading.Thread.Sleep(500);
+            reward = FindReward(rewardId);
+            if (reward != null && InState(reward, on, pause))
+                return null;
+        }
+        CPH.LogWarn("[W2P] Twitch didn't confirm reward " + rewardId + " is now " + (on ? "on" : pause ? "paused" : "disabled"));
+        return "Twitch didn't confirm the change; check Streamer.bot is still connected to Twitch (Platforms > Twitch > Accounts)";
+    }
+
+    // ---------------------------------------------------------------- setup
+    //
+    // The "** W2P Setup" action runs SetupPrompt, then a Get Input dialog showing %w2pTitle%,
+    // %w2pPrompt% and %w2pDefault%, then SetupAnswer. SetupAnswer saves the answer and starts
+    // the action again for the next question until the streamer picks Done or cancels.
+    // Where setup is up to is kept in a non-persisted global between runs.
+    //
+    // Every answer is saved as soon as it is given, so cancelling keeps the earlier answers and
+    // drops only the question being cancelled. A run that SetupAnswer didn't start (the test
+    // trigger) always opens at the menu, so a cancel that stopped the action can't leave the next
+    // setup halfway through.
+
+    public bool SetupPrompt()
+    {
+        JObject config = LoadConfig();
+        bool continuing = CPH.GetGlobalVar<bool>(SetupContinueVar, false);
+        CPH.UnsetGlobalVar(SetupContinueVar, false);
+        JObject state = continuing ? SetupState() : new JObject { ["step"] = "menu" };
+        string step = (string)state["step"] ?? "menu";
+        string title = "Workshop2Playlist setup";
+        string prompt;
+        string answer = "";
+
+        switch (step)
+        {
+            case "add":
+            {
+                var list = new JArray();
+                var lines = new StringBuilder("Pick the reward to use for track requests (number):\n\n");
+                foreach (var reward in CPH.TwitchGetRewards())
+                {
+                    if (RewardConfig(config, reward.Id) != null)
+                        continue;
+                    list.Add(reward.Id);
+                    lines.Append(list.Count).Append(". ").Append(reward.Title).Append(" (").Append(reward.Cost).Append(")");
+                    if (!reward.IsOurs)
+                        lines.Append("  [made outside Streamer.bot: refunds won't work, recreate it in Streamer.bot]");
+                    if (!reward.InputRequired)
+                        lines.Append("  [User Input Required is off]");
+                    lines.Append("\n");
+                }
+                if (list.Count == 0)
+                    lines.Append("No other rewards found. Create one in Platforms > Twitch > Channel Point Rewards first.\n");
+                lines.Append("\nType 0 to go back.");
+                state["list"] = list;
+                prompt = lines.ToString();
+                break;
+            }
+            case "edit":
+            case "remove":
+            {
+                var list = new JArray();
+                var lines = new StringBuilder(step == "edit"
+                    ? "Which reward's settings do you want to change (number)?\n\n"
+                    : "Which reward should stop taking track requests (number)? It will be disabled on Twitch.\n\n");
+                foreach (var property in ((JObject)config["rewards"]).Properties())
+                {
+                    list.Add(property.Name);
+                    lines.Append(list.Count).Append(". ").Append(RewardTitle(property.Name, (JObject)property.Value)).Append("\n");
+                }
+                if (list.Count == 0)
+                    lines.Append("No rewards are set up yet.\n");
+                lines.Append("\nType 0 to go back.");
+                state["list"] = list;
+                prompt = lines.ToString();
+                break;
+            }
+            case "setting":
+            {
+                string rewardId = (string)state["rewardId"];
+                JObject reward = RewardConfig(config, rewardId) ?? new JObject();
+                RewardSetting setting = RewardSettings[(int)state["setting"]];
+                JToken current = reward[setting.Key];
+                bool isSet = current != null && current.Type != JTokenType.Null;
+                title = "W2P setup: " + RewardTitle(rewardId, reward);
+                prompt = setting.Question + "\n\nyes / no / default (use the mod's setting)\nType 0 to go back without changing it.";
+                answer = !isSet ? "default" : ((bool)current ? "yes" : "no");
+                break;
+            }
+            case "button":
+                prompt = "Stream Deck button id that shows the number of waiting requests.\n\n"
+                         + "Type none to not update a Stream Deck button.\nType 0 to go back without changing it.";
+                answer = (string)config["streamDeckButton"] ?? "";
+                break;
+            default:
+            {
+                // A note about the last answer (e.g. a removed reward), shown once.
+                string notice = (string)state["notice"];
+                state = new JObject { ["step"] = "menu" };
+                var lines = new StringBuilder();
+                if (!string.IsNullOrEmpty(notice))
+                    lines.Append(notice).Append("\n\n");
+                lines.Append("Track request rewards:\n");
+                var rewards = (JObject)config["rewards"];
+                if (!rewards.HasValues)
+                    lines.Append("  none yet\n");
+                foreach (var property in rewards.Properties())
+                    lines.Append("  ").Append(RewardTitle(property.Name, (JObject)property.Value)).Append(SettingsSummary((JObject)property.Value)).Append("\n");
+                lines.Append("When requests are off, rewards are: ").Append((string)config["rewardMethod"] == "pause" ? "paused" : "disabled").Append("\n\n");
+                lines.Append("1. Add a reward\n");
+                lines.Append("2. Change a reward's settings\n");
+                lines.Append("3. Remove a reward\n");
+                lines.Append("4. Switch to ").Append((string)config["rewardMethod"] == "pause" ? "disabling" : "pausing").Append(" rewards when requests are off\n");
+                lines.Append("5. Stream Deck queue count button\n");
+                lines.Append("6. Done\n\nType a number. Cancel also closes setup.");
+                prompt = lines.ToString();
+                break;
+            }
+        }
+
+        SaveSetupState(state);
+        CPH.SetArgument("w2pTitle", title);
+        CPH.SetArgument("w2pPrompt", prompt);
+        CPH.SetArgument("w2pDefault", answer);
+        return true;
+    }
+
+    public bool SetupAnswer()
+    {
+        // Cancel or close ends setup; nothing more is saved.
+        if (HasArg("success") && !ArgBool("success"))
+        {
+            EndSetup("Setup closed.");
+            return true;
+        }
+
+        JObject config = LoadConfig();
+        JObject state = SetupState();
+        string step = (string)state["step"] ?? "menu";
+        string input = Arg("w2pInput").Trim();
+        string next = "menu";
+
+        // The prompt this answers was shown too long ago (or its state is gone): the list it
+        // showed may be out of date, so don't act on the answer, just show the menu again.
+        if (step == "expired")
+        {
+            state = new JObject { ["step"] = "menu", ["notice"] = "Setup timed out, so that answer wasn't used." };
+            SaveSetupState(state);
+            CPH.SetGlobalVar(SetupContinueVar, true, false);
+            CPH.RunAction(SetupAction, false);
+            return true;
+        }
+
+        // Streamer.bot's input dialog treats an empty answer like Cancel, so "0" is the way back.
+        // From a list or a setting it returns to the menu without changing anything.
+        if (input == "0" && step != "menu")
+        {
+            state["step"] = "menu";
+            SaveSetupState(state);
+            CPH.SetGlobalVar(SetupContinueVar, true, false);
+            CPH.RunAction(SetupAction, false);
+            return true;
+        }
+
+        switch (step)
+        {
+            case "menu":
+                switch (input)
+                {
+                    case "1": next = "add"; break;
+                    case "2": next = "edit"; break;
+                    case "3": next = "remove"; break;
+                    case "4":
+                        config["rewardMethod"] = (string)config["rewardMethod"] == "pause" ? "disable" : "pause";
+                        SaveConfig(config);
+                        break;
+                    case "5": next = "button"; break;
+                    case "6":
+                    case "":
+                        EndSetup("Setup finished.");
+                        return true;
+                }
+                break;
+            case "add":
+            case "edit":
+            case "remove":
+            {
+                string rewardId = PickFromList(state, input);
+                if (rewardId == null)
+                    break;
+                var rewards = (JObject)config["rewards"];
+                if (step == "remove")
+                {
+                    // Disable the reward on Twitch first, so it's gone from the channel: otherwise
+                    // viewers could still redeem it with nothing here to add or refund their request.
+                    // (Rewards can't be deleted from C#; it stays in Streamer.bot to re-add or delete.)
+                    string title = RewardTitle(rewardId, RewardConfig(config, rewardId));
+                    string problem = SetRewardState(rewardId, false, false);
+                    // Deleted on Twitch: nothing left to turn off. Only trusted when Streamer.bot
+                    // does see other rewards, so a lost Twitch connection doesn't count as deleted.
+                    if (problem == RewardNotFound && CPH.TwitchGetRewards().Count > 0)
+                    {
+                        rewards.Remove(rewardId);
+                        SaveConfig(config);
+                        state["notice"] = "Removed " + title + ". It no longer exists on Twitch.";
+                        break;
+                    }
+                    if (problem != null)
+                    {
+                        state["notice"] = "Couldn't disable " + title + " on Twitch (" + problem
+                                          + "), so it was kept. Disable it on Twitch first, then remove it here.";
+                        break;
+                    }
+                    rewards.Remove(rewardId);
+                    SaveConfig(config);
+                    state["notice"] = "Removed " + title + ". It's now disabled on Twitch; delete it in "
+                                      + "Streamer.bot if you don't need it anymore.";
+                    break;
+                }
+                if (step == "add")
+                {
+                    rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
+                    SaveConfig(config);
+                }
+                state["rewardId"] = rewardId;
+                state["setting"] = 0;
+                next = RewardSettings.Length > 0 ? "setting" : "menu";
+                break;
+            }
+            case "setting":
+            {
+                JObject reward = RewardConfig(config, (string)state["rewardId"]);
+                int index = (int)state["setting"];
+                if (reward != null)
+                {
+                    RewardSetting setting = RewardSettings[index];
+                    bool? value = ParseYesNo(input);
+                    if (value == null && !IsDefault(input))
+                    {
+                        next = "setting"; // not understood: ask again
+                        break;
+                    }
+                    if (value == null)
+                        reward.Remove(setting.Key);
+                    else
+                        reward[setting.Key] = value.Value;
+                    SaveConfig(config);
+                }
+                if (reward != null && index + 1 < RewardSettings.Length)
+                {
+                    state["setting"] = index + 1;
+                    next = "setting";
+                }
+                break;
+            }
+            case "button":
+                config["streamDeckButton"] = input.ToLowerInvariant() == "none" ? "" : input;
+                SaveConfig(config);
+                break;
+        }
+
+        state["step"] = next;
+        SaveSetupState(state);
+        CPH.SetGlobalVar(SetupContinueVar, true, false);
+        CPH.RunAction(SetupAction, false);
+        return true;
+    }
+
+    private void EndSetup(string message)
+    {
+        CPH.UnsetGlobalVar(SetupStateVar, false);
+        CPH.UnsetGlobalVar(SetupContinueVar, false);
+        CPH.LogInfo("[W2P] " + message + " Config: " + LoadConfig().ToString(Formatting.None));
+    }
+
+    private JObject SetupState()
+    {
+        string json = CPH.GetGlobalVar<string>(SetupStateVar, false);
+        // "expired" opens the menu like an unknown step, and SetupAnswer won't act on its answer.
+        if (string.IsNullOrEmpty(json))
+            return new JObject { ["step"] = "expired" };
+        try
+        {
+            var state = JObject.Parse(json);
+            // A setup left open for a long time starts over at the menu. RoundtripKind keeps the
+            // saved time in UTC; a plain parse would shift it to local time.
+            DateTime started;
+            if (!DateTime.TryParse((string)state["time"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out started)
+                || DateTime.UtcNow - started.ToUniversalTime() > TimeSpan.FromMinutes(15))
+                return new JObject { ["step"] = "expired" };
+            return state;
+        }
+        catch (JsonException)
+        {
+            return new JObject { ["step"] = "expired" };
+        }
+    }
+
+    private void SaveSetupState(JObject state)
+    {
+        state["time"] = DateTime.UtcNow.ToString("o");
+        CPH.SetGlobalVar(SetupStateVar, state.ToString(Formatting.None), false);
+    }
+
+    private static string PickFromList(JObject state, string input)
+    {
+        var list = state["list"] as JArray;
+        int number;
+        if (list == null || !int.TryParse(input, out number) || number < 1 || number > list.Count)
+            return null;
+        return (string)list[number - 1];
+    }
+
+    private static bool? ParseYesNo(string input)
+    {
+        switch (input.ToLowerInvariant())
+        {
+            case "yes": case "y": case "true": case "on":
+                return true;
+            case "no": case "n": case "false": case "off":
+                return false;
+            default:
+                return null;
+        }
+    }
+
+    private static bool IsDefault(string input)
+    {
+        string value = input.ToLowerInvariant();
+        return value == "default" || value == "d";
+    }
+
+    private static string SettingsSummary(JObject reward)
+    {
+        var parts = new List<string>();
+        foreach (RewardSetting setting in RewardSettings)
+        {
+            JToken value = reward[setting.Key];
+            if (value != null && value.Type != JTokenType.Null)
+                parts.Add(setting.Key + "=" + value.ToString().ToLowerInvariant());
+        }
+        return parts.Count == 0 ? "" : " (" + string.Join(", ", parts) + ")";
+    }
+
+    private string RewardTitle(string rewardId, JObject reward)
+    {
+        return FirstNonEmpty((string)reward?["name"], LiveRewardTitle(rewardId), rewardId);
+    }
+
+    private string LiveRewardTitle(string rewardId)
+    {
+        foreach (var reward in CPH.TwitchGetRewards())
+            if (reward.Id == rewardId)
+                return reward.Title;
+        return "";
+    }
+
+    // ---------------------------------------------------------------- config
+
+    // {
+    //   "version": 2,
+    //   "rewardMethod": "pause" | "disable",
+    //   "rewards": { "<reward id>": { "name": "...", "randomPack": true } },
+    //   "messages": { "<message key>": "custom text" },
+    //   "streamDeckButton": "<button id>",
+    //   "modPort": 12333
+    // }
+    private JObject LoadConfig()
+    {
+        JObject config = null;
+        string json = CPH.GetGlobalVar<string>(ConfigVar, true);
+        if (!string.IsNullOrEmpty(json))
+        {
+            try
+            {
+                config = JObject.Parse(json);
+            }
+            catch (JsonException e)
+            {
+                CPH.LogError("[W2P] w2p_config is not valid JSON, starting from defaults: " + e.Message);
+            }
+        }
+
+        if (config == null)
+            config = MigrateOldSettings();
+
+        if (config["version"] == null) config["version"] = 2;
+        if (config["rewardMethod"] == null) config["rewardMethod"] = "disable";
+        if (!(config["rewards"] is JObject)) config["rewards"] = new JObject();
+        if (!(config["messages"] is JObject)) config["messages"] = new JObject();
+        if (config["streamDeckButton"] == null) config["streamDeckButton"] = "3EVAPAWvhyYBBQ8VISPAg";
+        if (config["modPort"] == null) config["modPort"] = 12333;
+        return config;
+    }
+
+    // Settings from the earlier Streamer.bot import (one reward id and the pause/disable choice).
+    private JObject MigrateOldSettings()
+    {
+        var config = new JObject { ["rewards"] = new JObject() };
+        string oldMethod = CPH.GetGlobalVar<string>("w2p_reward_method", true);
+        config["rewardMethod"] = oldMethod == "pause" ? "pause" : "disable";
+        string oldReward = CPH.GetGlobalVar<string>("w2p_reward_id_track", true);
+        if (!string.IsNullOrEmpty(oldReward))
+            ((JObject)config["rewards"])[oldReward] = new JObject { ["name"] = "" };
+        return config;
+    }
+
+    private void SaveConfig(JObject config)
+    {
+        CPH.SetGlobalVar(ConfigVar, config.ToString(Formatting.None), true);
+    }
+
+    private static JObject RewardConfig(JObject config, string rewardId)
+    {
+        if (string.IsNullOrEmpty(rewardId))
+            return null;
+        return ((JObject)config["rewards"])[rewardId] as JObject;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private void Say(string key, Dictionary<string, string> values)
+    {
+        JObject config = LoadConfig();
+        string text = (string)config["messages"][key];
+        if (string.IsNullOrEmpty(text) && !DefaultMessages.TryGetValue(key, out text))
+            return;
+        if (values != null)
+            foreach (var pair in values)
+                text = text.Replace("{" + pair.Key + "}", pair.Value);
+        CPH.SendMessage(text, true, true);
+    }
+
+    private bool HasArg(string name)
+    {
+        return args.ContainsKey(name) && args[name] != null;
+    }
+
+    private string Arg(string name)
+    {
+        return HasArg(name) ? Convert.ToString(args[name]) : "";
+    }
+
+    private bool ArgBool(string name)
+    {
+        bool value;
+        return bool.TryParse(Arg(name), out value) && value;
+    }
+
+    private int ArgInt(string name, int fallback)
+    {
+        int value;
+        return int.TryParse(Arg(name), out value) ? value : fallback;
+    }
+
+    private static string FirstNonEmpty(params string[] values)
+    {
+        foreach (string value in values)
+            if (!string.IsNullOrEmpty(value))
+                return value;
+        return "";
+    }
+}

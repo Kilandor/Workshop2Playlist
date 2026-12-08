@@ -1,0 +1,945 @@
+{
+  "meta": {
+    "name": "Workshop2Playlist",
+    "author": "Kilandor",
+    "version": "1.5.0",
+    "description": "Workshop2Playlist track requests. Requires the Workshop2Playlist mod 1.5.0 or newer.",
+    "autoRunAction": null,
+    "minimumVersion": null
+  },
+  "data": {
+    "actions": [
+      {
+        "id": "5a10109d-f105-4073-8de3-f18faa5e5a03",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "W2P Core",
+        "group": "Workshop2Playlist",
+        "alwaysRun": true,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [],
+        "subActions": [
+          {
+            "value": "Workshop2Playlist shared code. Every W2P action calls a method in the W2P code below.",
+            "color": "#ED6707",
+            "id": "9fab1a64-ee34-4819-9645-31f3841fd0a8",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "value": "Do not edit or rename: updates replace this action. Change settings with ** W2P Setup.",
+            "color": "#FF0000",
+            "id": "0b36344d-dbd9-4f01-8d18-a976316a015d",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          },
+          {
+            "name": "W2P",
+            "description": "Workshop2Playlist shared methods",
+            "references": [
+              "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\mscorlib.dll",
+              "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\System.dll",
+              ".\\Newtonsoft.Json.dll"
+            ],
+            "byteCode": "@@W2P.cs@@",
+            "precompile": true,
+            "delayStart": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "weight": 0.0,
+            "type": 99999,
+            "parentId": null,
+            "enabled": true,
+            "index": 2
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "8091eead-aa03-4bf7-b38c-667be1dea746",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "AddWorkshopItem",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "id": "108d0294-f327-4a9a-9067-8f3cb47e50b6",
+            "type": 112,
+            "enabled": true,
+            "exclusions": [],
+            "rewardId": ""
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnRedeem",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "b5bd258b-31c4-4568-9300-5834f1e8d65e",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "da7b26d9-ec3c-489c-8a3b-a67472b0960a",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": false,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "AddWorkshopItem - Tip/Command",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "min": 1.0,
+            "max": -1.0,
+            "id": "43bad8eb-dc16-4065-8ec9-83b801ba179d",
+            "type": 1201,
+            "enabled": true,
+            "exclusions": []
+          },
+          {
+            "commandId": "da126b39-c56d-42cd-89b4-1674743e7b64",
+            "id": "08aed5d4-1b17-4443-bc47-9381d18e0807",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnExtraRequest",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "a36c77cd-b7a9-40d9-9378-37b9afcf549f",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "76049ca1-f2cd-47f1-94bf-47e2253ced21",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "W2PHandleRedmptionStatus",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [],
+        "subActions": [
+          {
+            "value": "Run by the mod when a request was added or refused.",
+            "color": "#0080FF",
+            "id": "a362e5e7-3ec0-4385-8638-ef9b693491b0",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnModStatus",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "a5cc9ab3-bd3b-4ab4-99f2-1386e27d9db8",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "07c14e60-6fd0-4ed1-a03c-1b63f200be37",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "UpdateTrackQueueCount",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [],
+        "subActions": [
+          {
+            "value": "Run by the mod when the request queue changes.",
+            "color": "#0080FF",
+            "id": "8c85edb4-1927-4134-bd80-bb197970e264",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnQueueCount",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "fdb3ae48-e529-4cae-a3e3-a745c6f39d89",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "1421036b-627f-4cfb-86dc-f23545b0a94b",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "QueueNext",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "variables": {},
+            "id": "360f8e31-1974-4d33-a9a5-590176dae399",
+            "type": 702,
+            "enabled": true,
+            "exclusions": []
+          },
+          {
+            "commandId": "a8df90c0-aa81-4bd6-b18f-ef0e52725ca3",
+            "id": "af7a704e-a0ad-4b66-85b1-5f07b0f96c3e",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "QueueNext",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "1481425a-c8d2-46bc-a538-669484711281",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "f4ddba3e-e266-4d32-94a5-dbac3de8c2c7",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "QueueSkipNext",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "variables": {},
+            "id": "246e306c-a0d3-470c-8fbf-2460d115d5d6",
+            "type": 702,
+            "enabled": true,
+            "exclusions": []
+          },
+          {
+            "commandId": "aca900af-0593-43e2-94f5-556b7a674501",
+            "id": "7b317123-7ce2-4561-a047-38cd0e79fed5",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "QueueSkip",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "5a865d73-4167-45de-94e2-9cf4c48cf972",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "91fb10b8-8bb3-4056-a37d-69e679400055",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "QueueReset",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "variables": {},
+            "id": "d0936344-7460-4712-b713-b8fe1c4de7a9",
+            "type": 702,
+            "enabled": true,
+            "exclusions": []
+          },
+          {
+            "commandId": "120821f9-847f-471f-948e-1e682895e25f",
+            "id": "90c3f942-fd67-4a4e-b4dc-e59ad7974326",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "QueueReset",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "8291de34-9de3-4f9d-b1f6-b5e44408d791",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "bb6e5536-7f0f-4fdf-948f-2352d643a3fa",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "QueuePause",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "variables": {},
+            "id": "1155ff34-4dca-4ae9-9590-5a637111676d",
+            "type": 702,
+            "enabled": true,
+            "exclusions": []
+          },
+          {
+            "commandId": "575f2f26-48d4-417a-b963-c1813dbe848f",
+            "id": "81a2b65d-c850-4dff-8b42-d10d4b774c8c",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "QueuePause",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "75fea2b5-9add-40d7-8ffb-81f574be0795",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "75c10d30-1d37-4295-83e3-db0dc92dc15d",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "ToggleShuffle",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "variables": {},
+            "id": "985ebc7d-5aa8-4084-89a7-45e37ae74607",
+            "type": 702,
+            "enabled": true,
+            "exclusions": []
+          },
+          {
+            "commandId": "b7727e96-dc1d-4062-94eb-9f1885cce41f",
+            "id": "3568dfb7-7bcb-470b-8157-98e50b39efc3",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "ToggleShuffle",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "e0676933-0d4d-48b5-8333-6810834c9309",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "a1752769-273d-4ed0-af7c-1f2808375637",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "ToggleAddWorkshopItem",
+        "group": "Workshop2Playlist",
+        "alwaysRun": true,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "commandId": "3b18fc1d-6a16-4fa5-99dc-5fa532a7184c",
+            "id": "c6d97542-6cb1-44d0-abc3-571bf1863975",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "RewardsToggle",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "de267652-aa76-4639-a0dc-a8a7b9eee95b",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "7e11189f-b241-47dd-ba76-7def903f9b13",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "EnableAddWorkshopItem",
+        "group": "Workshop2Playlist",
+        "alwaysRun": true,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "commandId": "c9cea83b-ae12-41b6-9be0-e4d14fcc5658",
+            "id": "105ddcc7-adf5-4b62-9fba-f89b603d32c0",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "RewardsOn",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "3eb7f7d1-ad90-4daf-91e0-5b80b7aa3d84",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "6b232f31-cba1-4b90-ac62-b5f87b1160c1",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "DisableAddWorkshopItem",
+        "group": "Workshop2Playlist",
+        "alwaysRun": true,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "commandId": "9ed3ca6e-71ef-430f-95c9-7a288959e5f9",
+            "id": "739d9cb8-d308-4fec-b7a9-8a5df4ef6e60",
+            "type": 401,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "RewardsOff",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "168fe835-38fe-42b3-b824-39d67a9f03e9",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "2c7d9186-b6fd-4093-8800-64958acbaf29",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "Startup Disable Rewards",
+        "group": "Workshop2Playlist",
+        "alwaysRun": true,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "id": "9cc8def3-2aae-4df0-a099-108b3a2f8bfa",
+            "type": 706,
+            "enabled": true,
+            "exclusions": []
+          },
+          {
+            "id": "199b9053-2fc0-4530-86b7-f609c40e2efd",
+            "type": 154,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "value": "5000",
+            "maxValue": null,
+            "random": false,
+            "id": "ce062f23-66c6-43f3-9d02-6b9b56b64fc6",
+            "weight": 0.0,
+            "type": 1002,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnStartup",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "e4ad39dc-3ea4-4a9d-b182-d30e475dfba6",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "756f037e-b83e-4b14-95bd-8064e89faec2",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "** W2P Setup",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "variables": {},
+            "id": "2554d863-e034-4a56-90e8-669f89f4bbd6",
+            "type": 702,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "value": "Right-click the Test trigger and choose Test Trigger to open setup.",
+            "color": "#ED6707",
+            "id": "ac6e5871-215d-4b6f-9c57-0fcbf5b7d128",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "value": "Create each request reward first in Platforms > Twitch > Channel Point Rewards, with User Input Required on.",
+            "color": "#ED6707",
+            "id": "7dcf35f2-d3d4-4605-b447-b1368d106564",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          },
+          {
+            "value": "Ignore and do not modify anything below",
+            "color": "#FF0000",
+            "id": "ce678543-72c7-4c01-9057-38bd46706ca8",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 2
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "SetupPrompt",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "6f45b732-79a0-4b5c-8688-d5c9e79ce17c",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 3
+          },
+          {
+            "title": "%w2pTitle%",
+            "prompt": "%w2pPrompt%",
+            "originalText": "%w2pDefault%",
+            "outputVariable": "w2pInput",
+            "autoTypeOutput": false,
+            "id": "b609e628-c203-4384-829c-2570bbad6f2d",
+            "weight": 0.0,
+            "type": 1023,
+            "parentId": null,
+            "enabled": true,
+            "index": 4
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "SetupAnswer",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "32380a02-345c-4b8f-aaec-dbfb12720950",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 5
+          }
+        ],
+        "collapsedGroups": []
+      }
+    ],
+    "queues": [],
+    "commands": [
+      {
+        "id": "3b18fc1d-6a16-4fa5-99dc-5fa532a7184c",
+        "name": "!w2ptoggle",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2ptoggle\r\n!toggletrackrequest\r\n!ttr",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 0,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2ptoggle, !toggletrackrequest, !ttr"
+      },
+      {
+        "id": "a8df90c0-aa81-4bd6-b18f-ef0e52725ca3",
+        "name": "!w2pnext",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2pnext",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 10,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "VIPs",
+          "Subscribers",
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2pnext"
+      },
+      {
+        "id": "120821f9-847f-471f-948e-1e682895e25f",
+        "name": "!w2preset",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2preset",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 60,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2preset"
+      },
+      {
+        "id": "c9cea83b-ae12-41b6-9be0-e4d14fcc5658",
+        "name": "!w2penable",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2penable\r\n!enabletrackrequest\r\n!etr",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 0,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2penable, !enabletrackrequest, !etr"
+      },
+      {
+        "id": "9ed3ca6e-71ef-430f-95c9-7a288959e5f9",
+        "name": "!w2pdisable",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2pdisable\r\n!disabletrackrequest\r\n!dtr",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 0,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2pdisable, !disabletrackrequest, !dtr"
+      },
+      {
+        "id": "aca900af-0593-43e2-94f5-556b7a674501",
+        "name": "!w2pskip",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2pskip",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 10,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2pskip"
+      },
+      {
+        "id": "da126b39-c56d-42cd-89b4-1674743e7b64",
+        "name": "!w2ptr",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2ptr",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 0,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2ptr"
+      },
+      {
+        "id": "b7727e96-dc1d-4062-94eb-9f1885cce41f",
+        "name": "!w2pshuffle",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2pshuffle",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 0,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "Moderators"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2pshuffle"
+      },
+      {
+        "id": "575f2f26-48d4-417a-b963-c1813dbe848f",
+        "name": "!w2ppause",
+        "enabled": false,
+        "include": false,
+        "mode": 0,
+        "command": "!w2ppause",
+        "regexExplicitCapture": false,
+        "location": 0,
+        "ignoreBotAccount": true,
+        "ignoreInternal": true,
+        "sources": 1,
+        "persistCounter": false,
+        "persistUserCounter": false,
+        "caseSensitive": false,
+        "globalCooldown": 0,
+        "userCooldown": 0,
+        "group": "Workshop2Playlist",
+        "grantType": 0,
+        "permittedUsers": [],
+        "permittedGroups": [
+          "VIPs",
+          "Moderators",
+          "Subscribers"
+        ],
+        "_uiIwwMNAAL8h4D3YWTFGiJcGDYdb": "!w2ppause"
+      }
+    ],
+    "websocketServers": [],
+    "websocketClients": [],
+    "timers": []
+  },
+  "version": 24,
+  "exportedFrom": "1.0.7",
+  "minimumVersion": "1.0.0-alpha.1"
+}
