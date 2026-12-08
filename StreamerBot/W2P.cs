@@ -47,6 +47,7 @@ public class CPHInline
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
         { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a workshop link." },
         { "requestsOff", "Track requests are now disabled." },
+        { "rewardsFailed", "Couldn't turn {state} on Twitch: {details}" },
     };
 
     // Per-reward settings offered in setup. Each one is sent to the mod in "options"; a setting
@@ -262,15 +263,15 @@ public class CPHInline
 
     public bool RewardsOn()
     {
-        SetRewards(true);
         Say("requestsOn", null);
+        ReportRewardFailures(SetRewards(true), true);
         return true;
     }
 
     public bool RewardsOff()
     {
-        SetRewards(false);
         Say("requestsOff", null);
+        ReportRewardFailures(SetRewards(false), false);
         return true;
     }
 
@@ -287,50 +288,98 @@ public class CPHInline
                 break;
             }
         }
-        SetRewards(!anyOn);
         Say(anyOn ? "requestsOff" : "requestsOn", null);
+        ReportRewardFailures(SetRewards(!anyOn), !anyOn);
         return true;
     }
 
-    // Streamer.bot start and stream online: requests start off.
+    // Streamer.bot start and stream online: requests start off. Failures are only logged.
     public bool OnStartup()
     {
         SetRewards(false);
         return true;
     }
 
-    private void SetRewards(bool on)
+    // Turns every W2P reward on or off; returns one line per reward that didn't change.
+    private List<string> SetRewards(bool on)
     {
         JObject config = LoadConfig();
         bool pause = (string)config["rewardMethod"] == "pause";
+        var failures = new List<string>();
         foreach (var property in ((JObject)config["rewards"]).Properties())
         {
-            string id = property.Name;
-            if (pause)
-            {
-                if (on)
-                {
-                    CPH.EnableReward(id);
-                    CPH.UnPauseReward(id);
-                }
-                else
-                {
-                    CPH.PauseReward(id);
-                }
-            }
-            else
-            {
-                if (on)
-                {
-                    CPH.UnPauseReward(id);
-                    CPH.EnableReward(id);
-                }
-                else
-                {
-                    CPH.DisableReward(id);
-                }
-            }
+            string problem = SetRewardState(property.Name, on, pause);
+            if (problem != null)
+                failures.Add(RewardTitle(property.Name, (JObject)property.Value) + " (" + problem + ")");
         }
+        return failures;
+    }
+
+    private void ReportRewardFailures(List<string> failures, bool on)
+    {
+        if (failures.Count == 0)
+            return;
+        Say("rewardsFailed", new Dictionary<string, string>
+        {
+            { "state", on ? "on" : "off" },
+            { "details", string.Join("; ", failures) },
+        });
+    }
+
+    private Streamer.bot.Plugin.Interface.TwitchReward FindReward(string rewardId)
+    {
+        foreach (var reward in CPH.TwitchGetRewards())
+            if (reward.Id == rewardId)
+                return reward;
+        return null;
+    }
+
+    private static bool InState(Streamer.bot.Plugin.Interface.TwitchReward reward, bool on, bool pause)
+    {
+        if (on)
+            return reward.Enabled && !reward.Paused;
+        return pause ? reward.Paused : !reward.Enabled;
+    }
+
+    // Turns one reward on, or off by pausing or disabling it, then checks Twitch actually made the
+    // change: Streamer.bot's reward calls don't report failures. Returns null when it worked,
+    // otherwise why not.
+    private string SetRewardState(string rewardId, bool on, bool pause)
+    {
+        var reward = FindReward(rewardId);
+        if (reward == null)
+            return "not found on Twitch";
+        if (!reward.IsOurs)
+            return "made outside Streamer.bot, so Twitch won't let Streamer.bot change it; recreate it in Streamer.bot";
+        if (InState(reward, on, pause))
+            return null;
+        try
+        {
+            if (on)
+            {
+                CPH.UnPauseReward(rewardId);
+                CPH.EnableReward(rewardId);
+            }
+            else if (pause)
+                CPH.PauseReward(rewardId);
+            else
+                CPH.DisableReward(rewardId);
+        }
+        catch (Exception e)
+        {
+            CPH.LogWarn("[W2P] Changing reward " + rewardId + " failed: " + e);
+            return e.Message;
+        }
+        // Give Twitch a moment to apply it.
+        for (int i = 0; i < 6; i++)
+        {
+            System.Threading.Thread.Sleep(500);
+            reward = FindReward(rewardId);
+            if (reward != null && InState(reward, on, pause))
+                return null;
+        }
+        CPH.LogWarn("[W2P] Twitch didn't confirm reward " + rewardId + " is now " + (on ? "on" : pause ? "paused" : "disabled"));
+        return "Twitch didn't confirm the change";
     }
 
     // ---------------------------------------------------------------- setup
@@ -520,15 +569,11 @@ public class CPHInline
                     // viewers could still redeem it with nothing here to add or refund their request.
                     // (Rewards can't be deleted from C#; it stays in Streamer.bot to re-add or delete.)
                     string title = RewardTitle(rewardId, RewardConfig(config, rewardId));
-                    try
+                    string problem = SetRewardState(rewardId, false, false);
+                    if (problem != null)
                     {
-                        CPH.DisableReward(rewardId);
-                    }
-                    catch (Exception e)
-                    {
-                        CPH.LogWarn("[W2P] Couldn't disable reward " + rewardId + ": " + e.Message);
-                        state["notice"] = "Couldn't disable " + title
-                                          + " on Twitch, so it was kept. Try again, or disable it on Twitch first.";
+                        state["notice"] = "Couldn't disable " + title + " on Twitch (" + problem
+                                          + "), so it was kept. Disable it on Twitch first, then remove it here.";
                         break;
                     }
                     rewards.Remove(rewardId);
