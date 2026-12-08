@@ -27,6 +27,7 @@ public class CPHInline
 {
     private const string ConfigVar = "w2p_config";
     private const string SetupStateVar = "w2p_setup_state";
+    private const string SetupContinueVar = "w2p_setup_continue";
     private const string SetupAction = "** W2P Setup";
     private const string TriggerCategory = "Workshop2Playlist";
     private const int ProtocolVersion = 2;
@@ -340,11 +341,18 @@ public class CPHInline
     // %w2pPrompt% and %w2pDefault%, then SetupAnswer. SetupAnswer saves the answer and starts
     // the action again for the next question until the streamer picks Done or cancels.
     // Where setup is up to is kept in a non-persisted global between runs.
+    //
+    // Every answer is saved as soon as it is given, so cancelling keeps the earlier answers and
+    // drops only the question being cancelled. A run that SetupAnswer didn't start (the test
+    // trigger) always opens at the menu, so a cancel that stopped the action can't leave the next
+    // setup halfway through.
 
     public bool SetupPrompt()
     {
         JObject config = LoadConfig();
-        JObject state = SetupState();
+        bool continuing = CPH.GetGlobalVar<bool>(SetupContinueVar, false);
+        CPH.UnsetGlobalVar(SetupContinueVar, false);
+        JObject state = continuing ? SetupState() : new JObject { ["step"] = "menu" };
         string step = (string)state["step"] ?? "menu";
         string title = "Workshop2Playlist setup";
         string prompt;
@@ -511,11 +519,15 @@ public class CPHInline
                         next = "setting"; // not understood: ask again
                         break;
                     }
-                    if (value == null)
-                        reward.Remove(setting.Key);
-                    else
-                        reward[setting.Key] = value.Value;
-                    SaveConfig(config);
+                    // Empty keeps the current value; only "default" clears it.
+                    if (input != "")
+                    {
+                        if (value == null)
+                            reward.Remove(setting.Key);
+                        else
+                            reward[setting.Key] = value.Value;
+                        SaveConfig(config);
+                    }
                 }
                 if (reward != null && index + 1 < RewardSettings.Length)
                 {
@@ -532,6 +544,7 @@ public class CPHInline
 
         state["step"] = next;
         SaveSetupState(state);
+        CPH.SetGlobalVar(SetupContinueVar, true, false);
         CPH.RunAction(SetupAction, false);
         return true;
     }
@@ -539,6 +552,7 @@ public class CPHInline
     private void EndSetup(string message)
     {
         CPH.UnsetGlobalVar(SetupStateVar, false);
+        CPH.UnsetGlobalVar(SetupContinueVar, false);
         CPH.LogInfo("[W2P] " + message + " Config: " + LoadConfig().ToString(Formatting.None));
     }
 
