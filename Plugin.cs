@@ -33,6 +33,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> randomPackSelection;
     public ConfigEntry<bool> keepRequestsOnPlaylistLoad;
     public ConfigEntry<bool> preDownloadEnabled;
+    public ConfigEntry<bool> restoreQueueEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
     public ConfigEntry<bool> autoQueueStayOn;
     
@@ -49,6 +50,7 @@ public class Plugin : BaseUnityPlugin
         Core = new W2PCore();
         baseLogger = Logger;
         ConfigSetup();
+        Core.loadSavedQueue();
 
         harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
         harmony.PatchAll();
@@ -122,6 +124,8 @@ public class Plugin : BaseUnityPlugin
             "Carry waiting requests over when you load a different playlist.");
         preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,
             "Download requested tracks before adding them to the playlist.");
+        restoreQueueEnabled = Bind("2. Requests", "Restore after restart", true,
+            "Save waiting requests and bring them back the next time you host, adding any missing tracks to the playlist again.");
 
         // 3. Limits
         maxRequestsPerUser = Bind("3. Limits", "Max requests per user", 0,

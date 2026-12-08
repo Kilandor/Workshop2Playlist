@@ -35,7 +35,7 @@ public class RequestQueue
         requestId = requestGroup;
     }
 }
-public class W2PCore
+public partial class W2PCore
 {
     List<RequestQueue> requestQueue = new List<RequestQueue>();
     // The waiting requests, in play order. Read on the main thread only.
@@ -315,6 +315,7 @@ public class W2PCore
                         lastAuthor = author;
                         lastTrack = name;
                     }
+                    saveQueue();
                     
                     if(levels.Count > 1)
                         Utilities.sendMessenger("Added "+levels.Count+" tracks by "+lastAuthor+" to the playlist.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
@@ -877,6 +878,7 @@ public class W2PCore
         desiredNextUid = null;
         relineAfterAccept = false;
         hostPickedThisRound = false;
+        restoreSavedQueueIfPending();
 
         if((requestQueue.Count == 0 && !autoQueueActive) || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
@@ -1038,6 +1040,8 @@ public class W2PCore
         {
             ["queueCount"] = requestQueue.Count
         };
+        // Every change to the queue ends up here, so this is where it's saved.
+        saveQueue();
 
         var queueCountPayload = new JObject
         {
@@ -1057,6 +1061,7 @@ public class W2PCore
         finishAutoQueue();
         requestQueue.Clear();
         requestedUids.Clear();
+        discardPendingRestore();
         autoQueuePaused = false;
         updateRequestQueueCount();
         Utilities.sendMessenger("Request queue reset.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);

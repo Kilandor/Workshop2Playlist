@@ -19,6 +19,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Queue the next requested track with a key in-game, Stream Deck, or streamer.bot action. Every command can also be bound to a key in the mod settings (all unbound by default).
 - Auto-queue (on by default): after queuing next once, each following request is queued automatically until the queue is empty; with shuffle off the playlist then resumes at the track that was coming up before. Picking a next level yourself in the playlist menu always wins for that round. With "Auto-queue stays on" (off by default), auto-queue keeps running after the queue empties and queues new requests as they come in, until you pause or reset.
 - Keep on playlist change (on by default): loading a different playlist adds the tracks still waiting in the request queue to the end of the new one. Removing a requested track from the playlist menu also removes it from the request queue.
+- Restore after restart (on by default): the request queue is saved as it changes and comes back the first time a level loads while you host after restarting the game. Tracks missing from the new playlist are added to it again; a track that can't be added any more (its workshop item is gone) is dropped and reported to Streamer.bot as refused. `/w2p reset` also clears the saved queue.
 - Pre-download (on by default): requested workshop items are downloaded before being added to the playlist.
 
 ## Updating to a new version
