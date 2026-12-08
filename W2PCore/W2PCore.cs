@@ -97,6 +97,10 @@ public class W2PCore
         request ??= RequestInfo.Local();
         string user = request.User;
         bool randomTrim = request.RandomPack ?? Plugin.Instance.randomPackSelection.Value;
+        // Per-reward limits from Streamer.bot, else the mod's settings.
+        int maxTracks = request.MaxTracks ?? Plugin.Instance.maxPackLimit.Value;
+        bool allowPacks = request.AllowPacks ?? Plugin.Instance.allowPacks.Value;
+        double maxAuthorTime = request.MaxAuthorTimeSec ?? Plugin.Instance.maxAuthorTimeSec.Value;
         // Trims the pack to at most max tracks: random picks, or the first ones in pack order.
         void trimLevels(JArray list, int max)
         {
@@ -211,6 +215,16 @@ public class W2PCore
                     string lastTrack = "";
                     JObject lastLevel = null;
                     
+                    // Per-reward limits, on everything the link points at (before duplicates
+                    // are removed), so the answer doesn't depend on what's already in the playlist.
+                    if (RequestLimits.Refuse(levels, allowPacks, maxAuthorTime, argsObj, out string refusal))
+                    {
+                        Utilities.Log($"{refusal}; refunding {workshopUrl}", Utilities.LogLevel.Info);
+                        Utilities.sendMessenger(refusal + ".", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+                        sendRedemptionFailure();
+                        return false;
+                    }
+
                     //get a list of all the UID's in the playlist
                     var playlistUids = ZeepkistNetwork.CurrentLobby.Playlist
                         .Select(level => level.UID)
@@ -239,7 +253,7 @@ public class W2PCore
                         return false;
                     }
                     
-                    trimLevels(levels, Plugin.Instance.maxPackLimit.Value);
+                    trimLevels(levels, maxTracks);
 
                     // Only take as many tracks as the user has slots left (the limit may have
                     // been reached by an earlier request while this one was waiting).

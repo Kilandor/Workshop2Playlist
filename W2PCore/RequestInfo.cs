@@ -19,8 +19,15 @@ public class RequestInfo
     public string Source = "";
     // Streamer.bot message version: 1 = the original addWorkshopItem payload, 2 = addRequest.
     public int Version = 1;
-    // Per-request override of "Random pack selection"; null uses the config setting.
+    // Per-request overrides (a Streamer.bot reward's settings); null uses the config setting.
+    // "Random pack selection".
     public bool? RandomPack;
+    // "Max tracks per pack" (1 or more).
+    public int? MaxTracks;
+    // "Max author time" in seconds; 0 = no limit.
+    public double? MaxAuthorTimeSec;
+    // "Allow packs": false refuses Steam links to workshop items with more than one track.
+    public bool? AllowPacks;
 
     // v1 only reported reward redemptions; v2 reports every request that has a user, and
     // Streamer.bot decides whether there is anything to refund.
@@ -67,7 +74,16 @@ public class RequestInfo
         }
 
         if (payload["options"] is JObject options)
+        {
             info.RandomPack = ReadBool(options["randomPack"]);
+            info.AllowPacks = ReadBool(options["allowPacks"]);
+            double? maxTracks = ReadNumber(options["maxTracks"]);
+            if (maxTracks >= 1)
+                info.MaxTracks = (int)System.Math.Min(maxTracks.Value, int.MaxValue);
+            double? maxAuthorTime = ReadNumber(options["maxAuthorTimeSec"]);
+            if (maxAuthorTime >= 0)
+                info.MaxAuthorTimeSec = maxAuthorTime;
+        }
 
         return info;
     }
@@ -87,6 +103,16 @@ public class RequestInfo
         if (token.Type == JTokenType.Boolean)
             return (bool)token;
         return bool.TryParse(token.ToString(), out bool value) ? value : null;
+    }
+
+    private static double? ReadNumber(JToken token)
+    {
+        if (token == null || token.Type == JTokenType.Null)
+            return null;
+        if (token.Type is JTokenType.Integer or JTokenType.Float)
+            return (double)token;
+        return double.TryParse(token.ToString(), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double value) ? value : null;
     }
 
     private static readonly Regex SteamWorkshopLink = new Regex(

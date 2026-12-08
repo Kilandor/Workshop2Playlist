@@ -30,6 +30,8 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<int> maxPackLimit;
     public ConfigEntry<int> maxRequestsPerUser;
     public ConfigEntry<bool> packCountsAsOne;
+    public ConfigEntry<bool> allowPacks;
+    public ConfigEntry<int> maxAuthorTimeSec;
     public ConfigEntry<bool> randomPackSelection;
     public ConfigEntry<bool> keepRequestsOnPlaylistLoad;
     public ConfigEntry<bool> preDownloadEnabled;
@@ -137,6 +139,11 @@ public class Plugin : BaseUnityPlugin
             "Count a whole pack as one request toward the per-user limit.");
         randomPackSelection = Bind("3. Limits", "Random pack selection", true,
             "Pick a pack's tracks at random; off takes them in order.");
+        allowPacks = Bind("3. Limits", "Allow packs", true,
+            "Accept Steam links to packs. Off: single tracks only (a track from a pack can still be requested by its zeepki.st link or by name). A Streamer.bot reward can override this.");
+        maxAuthorTimeSec = Bind("3. Limits", "Max author time", 0,
+            "Refuse tracks whose author medal time is longer than this, in seconds (0 = no limit). Pack tracks over it are left out. A Streamer.bot reward can override this.",
+            new AcceptableValueRange<int>(0, 3600));
 
         // 4. Keys (all unbound by default)
         keyQueueNext = Bind("4. Keys", "Queue next", KeyCode.None, "Key to queue the next requested track.",

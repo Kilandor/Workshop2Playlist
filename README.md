@@ -15,6 +15,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Integration with Zua for in game commands for submission
 - Configure the maximum number of tracks to import from packs; they are picked at random, or in pack order with "Random pack selection" off
 - Prevent duplicate tracks
+- Optional author-time limit ("Max author time", off by default): tracks whose author medal time is longer are refused, or left out of a pack. Turning off "Allow packs" makes requests single tracks only
 - Optional per-user request limit (unlimited by default): how many requested tracks one viewer can have waiting at once. A slot frees up when the track is played, skipped or removed; requests over the limit are refunded. Packs count one per track, or as a single request with the "Pack counts as one request" option
 - Requests are processed one at a time in the order they were redeemed; failed or duplicate redemptions are reported back to Streamer.bot so they can be refunded
 - Queue the next requested track with a key in-game, Stream Deck, or streamer.bot action. Every command can also be bound to a key in the mod settings (all unbound by default).
@@ -32,13 +33,17 @@ The commands are disabled by the import, so enable the ones you use again.
 1. Import **[Workshop2Playlist.sb](Examples/Workshop2Playlist.sb)** this file can be found in examples. This will add the Actions and Commands.
 2. Goto Platforms > Twitch > **Channel Point Rewards** and create the reward for track requests there (right-click > **Add**). Turn **User Input Required** on and leave **Redemption Skips Queue** off. The reward must be made in Streamer.bot, not on the Twitch dashboard, or refunds won't work.
 3. Goto Actions, click on **\*\* W2P Setup**, then right-click on the **Test** trigger and choose **Test Trigger**.
-4. Setup shows a menu. Choose **Add a reward**, type the number of your reward, then answer its settings (or keep the default to use the mod's settings). You can add more than one reward, each with its own settings.
+4. Setup shows a menu. Choose **Add a reward**, type the number of your reward, then answer its settings (or keep the default to use the mod's settings). You can add more than one reward, each with its own settings:
+   - **allowPacks**: whether Steam links to packs are accepted. Set it to no for a singles-only reward; viewers can still pick one track out of a pack with its zeepki.st link or by name.
+   - **maxTracks**: the most tracks added from one pack.
+   - **randomPack**: pick a pack's tracks at random, or in pack order.
+   - **maxAuthorTimeSec**: the longest author time allowed, in seconds or m:ss, or none. For example a cheap reward for tracks up to 1:00 and a more expensive one with no limit.
 5. In the same menu you can choose whether rewards are **paused** or **disabled** while requests are off, and which Stream Deck button shows the number of waiting requests. Choose **Done** when finished.
 6. Now goto Servers/Clients > UDP Server set **Port** to **12334** Recommended to set **Auto Start** to on, or you will have to manually start it.
 7. Now go to Commands and enable the **!w2ptoggle** command. It's set to allow moderators, you can use **!w2ptoggle**, **!toggletrackrequest** or **!ttr**. Track requests are auto-disabled on start-up or on starting a stream.
 8. Simply use **!ttr** to enable it and try it out
 
-Viewers can type a Steam Workshop or zeepki.st link on its own or inside a sentence; the mod finds the link. A zeepki.st link adds just that one track, even when it's part of a pack. Invalid links, tracks that can't be found, duplicates, requests from a viewer who already has the most requests allowed waiting, and requests that arrive while you aren't hosting are refunded with a chat message saying why. A pack is added as long as the viewer has at least one request slot left: if it's trimmed to fit their remaining slots, the reward is still charged. A redeem the game doesn't answer (for example because it's closed) is refunded after 20 seconds.
+Viewers can type a Steam Workshop or zeepki.st link on its own or inside a sentence; the mod finds the link. A zeepki.st link adds just that one track, even when it's part of a pack. Invalid links, tracks that can't be found, packs sent to a singles-only reward, tracks over the reward's author-time limit (a track whose author time isn't known yet is let through), duplicates, requests from a viewer who already has the most requests allowed waiting, and requests that arrive while you aren't hosting are refunded with a chat message saying why. A pack is added as long as the viewer has at least one request slot left: if it's trimmed to fit their remaining slots, the reward is still charged. A redeem the game doesn't answer (for example because it's closed) is refunded after 20 seconds.
 
 ### Requesting by name
 Instead of a link, viewers can type:
