@@ -21,6 +21,11 @@ public class RequestQueue
     public string user { get; set; }
     // Tracks added by the same request (one pack) share this id.
     public int requestId { get; set; }
+    public string author { get; set; } = "";
+    public ulong workshopId { get; set; }
+    // Who asked and how to report back (name shown in the requests window, redeem ids for refunds).
+    // Shared by the tracks of one request; null when unknown.
+    public RequestInfo request { get; set; }
 
     public RequestQueue(string trackName, string trackUID, string requestUser = "", int requestGroup = 0)
     {
@@ -33,6 +38,8 @@ public class RequestQueue
 public class W2PCore
 {
     List<RequestQueue> requestQueue = new List<RequestQueue>();
+    // The waiting requests, in play order. Read on the main thread only.
+    public IReadOnlyList<RequestQueue> requests => requestQueue;
     // Every UID added as a request, played or not, so resuming never lands on a request.
     private readonly HashSet<string> requestedUids = new HashSet<string>();
     private static readonly SemaphoreSlim updatePlaylistQueue = new SemaphoreSlim(1, 1);
@@ -296,7 +303,12 @@ public class W2PCore
                         // Call your function
                         PlaylistItem playlistItem = new PlaylistItem(uid, workshopId, name, author);
                         MultiplayerApi.AddLevelToPlaylist(playlistItem, false);
-                        requestQueue.Add(new(name, uid, request.UserKey, requestGroup));
+                        requestQueue.Add(new(name, uid, request.UserKey, requestGroup)
+                        {
+                            author = author,
+                            workshopId = workshopId,
+                            request = request
+                        });
                         requestedUids.Add(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
