@@ -63,6 +63,15 @@ internal static class SelfTest
         {
             // A request still being processed could land in the middle of the test.
             EnsureIdle();
+            // The test resets the queue, which would drop real requests already waiting.
+            if (core.debugRequests.Count > 0)
+            {
+                Log($"{core.debugRequests.Count} request(s) are waiting; play or reset them first, then run again.",
+                    Utilities.LogLevel.Error);
+                Utilities.SendLocalChatMessage("Self-test: requests are waiting; play or reset them first.");
+                failed++;
+                return;
+            }
             // 0. The test tracks must not be on the playlist yet, or duplicate filtering would
             //    decide the results. Checked before anything is changed.
             var single1 = await FixtureUids(SingleUrl);
