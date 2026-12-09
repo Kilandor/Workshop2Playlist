@@ -8,12 +8,10 @@
  * Primary source: ZeepCentraal GraphQL API (https://graphql.zeepki.st)
  * Fallback:       SteamCMD download + .zeeplevel parsing (Steam links only)
  *
- * Response: { status, code, levels: [ {UID, WorkshopID, Name, Author, SteamName, AuthorTime, CreatedAt, Hash}, ... ], source }
+ * Response: { status, code, levels: [ {UID, WorkshopID, Name, Author, AuthorTime, CreatedAt, Hash}, ... ], source }
  * where source is "graphql" or "steamcmd", with "-cache" appended when served from cache.
- * Author is the name saved in the level file (what the game shows); SteamName the uploader's
- * current Steam name (what zeepki.st shows). AuthorTime is the author medal time in seconds,
- * CreatedAt the workshop upload time (ISO 8601) and Hash the level's zeepki.st id; SteamName,
- * AuthorTime, CreatedAt and Hash are null when only SteamCMD knew the level.
+ * AuthorTime is the author medal time in seconds, CreatedAt the workshop upload time (ISO 8601)
+ * and Hash the level's zeepki.st id; all three are null when only SteamCMD knew the level.
  * Errors:   { status: "error", code, reason, message }, reason being "invalid", "notFound" or "error".
  *
  * Server-specific settings live in config.php next to this file (see config.example.php).
@@ -187,9 +185,6 @@ query Workshop2Playlist_LevelsByWorkshopId($workshopId: BigInt!, $first: Int!, $
       name
       fileUid
       fileAuthor
-      author {
-        steamName
-      }
       validationTimeAuthor
       createdAt
       level {
@@ -216,9 +211,6 @@ query Workshop2Playlist_LevelByHash($hash: String!) {
           name
           fileUid
           fileAuthor
-          author {
-            steamName
-          }
           workshopId
           validationTimeAuthor
           createdAt
@@ -348,7 +340,6 @@ function levelFromNode(array $node, string $workshopId): array
         'WorkshopID' => $workshopId,
         'Name'       => $node['name'],
         'Author'     => ($node['fileAuthor'] ?? '') !== '' ? $node['fileAuthor'] : 'Unknown',
-        'SteamName'  => ($node['author']['steamName'] ?? '') !== '' ? $node['author']['steamName'] : null,
         'AuthorTime' => is_numeric($authorTime) && $authorTime > 0 ? (float) $authorTime : null,
         'CreatedAt'  => $node['createdAt'] ?? null,
         'Hash'       => $node['level']['xxHash'] ?? null,
@@ -550,7 +541,6 @@ function fetchLevelsFromSteamCmd(string $workshopId, string $downloadPath, bool 
                 'WorkshopID' => $workshopId,
                 'Name'       => $file->getBasename('.' . $file->getExtension()),
                 'Author'     => $info['Author'],
-                'SteamName'  => null,
                 'AuthorTime' => null,
                 'CreatedAt'  => null,
                 'Hash'       => null,
