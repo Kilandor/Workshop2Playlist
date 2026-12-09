@@ -427,6 +427,9 @@ query Workshop2Playlist_Search($filter: LevelItemFilter!, $first: Int!, $after: 
     nodes {
       name
       fileAuthor
+      author {
+        steamName
+      }
       level {
         xxHash
       }
@@ -468,6 +471,8 @@ function parseSearch(string $text): array
 /**
  * Finds the one track a search means. Matching rules:
  * - Only tracks ZeepCentraal knows, not deleted. Case is ignored.
+ * - The author is either name: the one saved in the level file, or the uploader's current Steam
+ *   name (what zeepki.st shows). Examples show the Steam name.
  * - Steps, most exact first; the first step that matches anything decides:
  *     1. name equal (and author equal)
  *     2. with an author: name equal and author containing the text
@@ -521,8 +526,15 @@ function searchSteps(?string $name, ?string $author): SearchResult
     // Each step is a list of conditions on the level item, all of which must hold.
     $nameIs    = $name !== null ? [['name' => ['equalToInsensitive' => $name]]] : [];
     $nameHas   = $name !== null ? [['name' => ['includesInsensitive' => $name]]] : [];
-    $authorIs  = $author !== null ? [['fileAuthor' => ['equalToInsensitive' => $author]]] : [];
-    $authorHas = $author !== null ? [['fileAuthor' => ['includesInsensitive' => $author]]] : [];
+    // The author in the level file or the uploader's Steam name: viewers may know either.
+    $authorMatch = function (string $op) use ($author): array {
+        return [['or' => [
+            ['fileAuthor' => [$op => $author]],
+            ['author' => ['steamName' => [$op => $author]]],
+        ]]];
+    };
+    $authorIs  = $author !== null ? $authorMatch('equalToInsensitive') : [];
+    $authorHas = $author !== null ? $authorMatch('includesInsensitive') : [];
     $nameWords = [];
     foreach ($name !== null ? searchWords($name) : [] as $word) {
         $nameWords[] = ['name' => ['includesInsensitive' => $word]];
@@ -568,7 +580,12 @@ function searchSteps(?string $name, ?string $author): SearchResult
             foreach ($conn['nodes'] as $node) {
                 $hash = $node['level']['xxHash'] ?? '';
                 if ($hash !== '' && ! isset($levels[$hash])) {
-                    $levels[$hash] = $node['name'] . ' by ' . (($node['fileAuthor'] ?? '') !== '' ? $node['fileAuthor'] : 'Unknown');
+                    // The Steam name, as zeepki.st shows it; the file's author when there's none.
+                    $shown = (string) ($node['author']['steamName'] ?? '');
+                    if ($shown === '') {
+                        $shown = (string) ($node['fileAuthor'] ?? '');
+                    }
+                    $levels[$hash] = $node['name'] . ' by ' . ($shown !== '' ? $shown : 'Unknown');
                 }
             }
             $more  = ! empty($conn['pageInfo']['hasNextPage']);
