@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Imui.Controls;
 using Imui.Core;
 using Imui.Rendering;
@@ -7,6 +8,7 @@ using Imui.Style;
 using UnityEngine;
 using ZeepSDK.Storage;
 using ZeepSDK.UI;
+using ZeepkistClient;
 
 namespace Workshop2Playlist.UI;
 
@@ -27,6 +29,7 @@ internal class RequestsWindow : IZeepGUIDrawer
     private const string Title = "Track Requests";
     // U+23F8 (pause symbol); Imui's font (NotoSansMono-Merged) has the glyph.
     private const string PausedIcon = "\u23F8";
+    private static readonly Color32 PausedIconColor = new Color32(235, 45, 45, 255);
     private const string PositionFile = "requests-window";
     // Wait for the window to sit still this long before saving a move or taking a resize.
     private const float SettleSeconds = 0.75f;
@@ -77,7 +80,7 @@ internal class RequestsWindow : IZeepGUIDrawer
         var plugin = Plugin.Instance;
         if (plugin == null || Plugin.Core == null || !plugin.requestsWindowEnabled.Value || !Utilities.CanControlPlaylist())
             return;
-        var requests = Plugin.Core.requests;
+        var requests = DisplayedRequests(Plugin.Core.requests);
         if (requests.Count == 0 && plugin.requestsWindowHideWhenEmpty.Value)
             return;
         bool showList = plugin.requestsWindowShowList.Value;
@@ -116,15 +119,29 @@ internal class RequestsWindow : IZeepGUIDrawer
             // Without the list only the title bar shows, so there is nothing to resize.
             var flags = ImWindowFlag.NoCloseButton | (showList ? ImWindowFlag.None : ImWindowFlag.NoResizing);
             gui.BeginWindow(WindowId, InitialRect(gui, showList), flags);
+            ImRect windowRect = default;
+            int windowOrder = -1;
+            string pausedPrefix = null;
             try
             {
                 if (gui.WindowManager.TryGetDrawingWindowId(out uint id))
                 {
                     ref ImWindowState state = ref gui.WindowManager.GetWindowState(id);
-                    state.Title = TitleText(requests.Count, Plugin.Core.requestsPaused);
+                    windowRect = state.Rect;
+                    windowOrder = state.Order;
+                    if (Plugin.Core.requestsPaused)
+                    {
+                        // The title bar draws in one color, so it gets blank space where the pause
+                        // icon goes and the icon is drawn over it in red (below).
+                        pausedPrefix = $"{Title} - {requests.Count} ";
+                        state.Title = pausedPrefix + IconSpace(gui);
+                    }
+                    else
+                        state.Title = TitleText(requests.Count);
                     UpdateSize(gui, ref state, showList);
                     if (showList)
-                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor,
+                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests,
+                            plugin.requestsWindowMaxTracks.Value, textColor,
                             plugin.requestsWindowNextSeparatorColor.Value,
                             plugin.requestsWindowUpcomingSeparatorColor.Value);
                 }
@@ -137,12 +154,83 @@ internal class RequestsWindow : IZeepGUIDrawer
                 failedOnce = true;
             }
             gui.EndWindow();
+            if (pausedPrefix != null && windowOrder >= 0)
+                DrawPausedIcon(gui, windowRect, windowOrder, pausedPrefix);
         }
         finally
         {
             gui.PopStyle<float>();
             gui.PopStyle<ImStyleWindowTitleBar>();
             gui.PopStyle<ImStyleBox>();
+        }
+    }
+
+    // The requests to show: only those whose track is still on the playlist (with "Keep on playlist
+    // change" off, a new playlist can leave some behind that can't play), and the one the lobby
+    // will play next first, in case the host picked a later request in the playlist menu.
+    private static List<RequestQueue> DisplayedRequests(IReadOnlyList<RequestQueue> queue)
+    {
+        var shown = new List<RequestQueue>(queue.Count);
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        var playlist = lobby?.Playlist;
+        if (playlist == null || queue.Count == 0)
+            return shown;
+        var onPlaylist = new HashSet<string>(playlist.Select(l => l.UID));
+        foreach (var request in queue)
+            if (onPlaylist.Contains(request.uid))
+                shown.Add(request);
+        int next = lobby.NextPlaylistIndex;
+        if (shown.Count > 1 && next >= 0 && next < playlist.Count)
+        {
+            int index = shown.FindIndex(r => r.uid == playlist[next].UID);
+            if (index > 0)
+            {
+                var picked = shown[index];
+                shown.RemoveAt(index);
+                shown.Insert(0, picked);
+            }
+        }
+        return shown;
+    }
+
+    private static ImTextSettings TitleTextSettings(ImGui gui) =>
+        new ImTextSettings(gui.Style.Layout.TextSize, gui.Style.Window.TitleBar.Alignment, false,
+            gui.Style.Window.TitleBar.Overflow);
+
+    // Spaces about as wide as the pause icon.
+    private static string IconSpace(ImGui gui)
+    {
+        var settings = TitleTextSettings(gui);
+        float icon = gui.MeasureTextSize(PausedIcon, in settings).x;
+        float space = gui.MeasureTextSize(" ", in settings).x;
+        int count = space > 0f ? Mathf.Max(1, Mathf.CeilToInt(icon / space)) : 1;
+        return new string(' ', count);
+    }
+
+    // Draws the red pause icon where the title left room for it, laid out the way Imui lays out
+    // the title text (ImWindow.DrawTitleBar), just above the title bar.
+    private static void DrawPausedIcon(ImGui gui, ImRect window, int order, string prefix)
+    {
+        var settings = TitleTextSettings(gui);
+        ImRect titleBar = ImWindow.GetTitleBarRect(gui, window);
+        ImRect textRect = titleBar.TakeLeft(titleBar.W - (gui.GetRowHeight() - gui.Style.Layout.InnerSpacing))
+            .WithPadding(gui.Style.Layout.InnerSpacing);
+        float titleWidth = gui.MeasureTextSize(prefix + IconSpace(gui), in settings).x;
+        // Too narrow: Imui cuts the title short, so there's no room for the icon.
+        if (titleWidth > textRect.W)
+            return;
+        float x = textRect.X + (textRect.W - titleWidth) * settings.Align.X + gui.MeasureTextSize(prefix, in settings).x;
+        float iconWidth = gui.MeasureTextSize(PausedIcon, in settings).x;
+        var iconRect = new ImRect(x, textRect.Y, iconWidth + 1f, textRect.H);
+        var iconSettings = new ImTextSettings(settings.Size, new ImAlignment(0f, settings.Align.Y), false, ImTextOverflow.Overflow);
+        gui.Canvas.PushOrder((order + 1) * 128 + 65);
+        try
+        {
+            gui.Canvas.Text(PausedIcon, PausedIconColor, in iconRect, in iconSettings);
+        }
+        finally
+        {
+            gui.Canvas.PopOrder();
         }
     }
 
@@ -170,7 +258,15 @@ internal class RequestsWindow : IZeepGUIDrawer
 
         bool settingsChanged = configured != appliedSize;
         bool listToggled = lastShowList != showList;
+        bool wasShowingList = lastShowList == true;
         lastShowList = showList;
+        // The list was turned off before a resize by the corner settled: keep the new size.
+        if (listToggled && wasShowingList && !settingsChanged
+            && (state.Rect.W != appliedSize.x || state.Rect.H != appliedSize.y))
+        {
+            WriteSize(new Vector2(state.Rect.W, state.Rect.H));
+            configured = appliedSize;
+        }
         if (settingsChanged || listToggled)
         {
             appliedSize = configured;
@@ -201,12 +297,43 @@ internal class RequestsWindow : IZeepGUIDrawer
         var size = new Vector2(state.Rect.W, showList ? state.Rect.H : appliedSize.y);
         if (size != appliedSize)
         {
-            plugin.requestsWindowWidth.Value = Mathf.RoundToInt(size.x);
-            plugin.requestsWindowHeight.Value = Mathf.RoundToInt(size.y);
-            // The settings may have clamped or rounded it: show what was saved.
-            appliedSize = new Vector2(plugin.requestsWindowWidth.Value, plugin.requestsWindowHeight.Value);
+            WriteSize(size);
             SetSize(ref state, appliedSize.x, showList ? appliedSize.y : titleHeight);
             lastRect = state.Rect;
+        }
+    }
+
+    private void WriteSize(Vector2 size)
+    {
+        var plugin = Plugin.Instance;
+        plugin.requestsWindowWidth.Value = Mathf.RoundToInt(size.x);
+        plugin.requestsWindowHeight.Value = Mathf.RoundToInt(size.y);
+        // The settings may have clamped or rounded it: show what was saved.
+        appliedSize = new Vector2(plugin.requestsWindowWidth.Value, plugin.requestsWindowHeight.Value);
+    }
+
+    /// <summary>
+    /// On shutdown: saves a move or resize that hadn't settled yet, so it isn't lost.
+    /// </summary>
+    public void SavePending()
+    {
+        if (lastRectChange < 0f)
+            return;
+        lastRectChange = -1f;
+        try
+        {
+            var topLeft = new Vector2(lastRect.X, lastRect.Top);
+            if (savedTopLeft != topLeft)
+            {
+                savedTopLeft = topLeft;
+                SavePosition(topLeft);
+            }
+            if (lastShowList == true && (lastRect.W != appliedSize.x || lastRect.H != appliedSize.y))
+                WriteSize(new Vector2(lastRect.W, lastRect.H));
+        }
+        catch (Exception e)
+        {
+            Utilities.Log("Couldn't save the requests window: " + e.Message, Utilities.LogLevel.Warning);
         }
     }
 
@@ -222,8 +349,8 @@ internal class RequestsWindow : IZeepGUIDrawer
     // left out. Everything is drawn straight into the content area, outside the layout, so the
     // window never scrolls.
     // The next track sits under a "Next" separator and the rest under "Upcoming".
-    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color,
-        Color32 nextColor, Color32 upcomingColor)
+    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, int maxTracks,
+        Color32 color, Color32 nextColor, Color32 upcomingColor)
     {
         if (requests.Count == 0)
             return;
@@ -233,15 +360,19 @@ internal class RequestsWindow : IZeepGUIDrawer
             return;
 
         // Rows: a separator label (isLabel) or a track; index is the track's place in the queue.
-        var rows = new List<(string text, bool isLabel, int index)>(requests.Count + 2);
+        // Only the first maxTracks tracks get a row; the rest go in the "+N more" line.
+        int tracks = Math.Min(requests.Count, Math.Max(1, maxTracks));
+        var rows = new List<(string text, bool isLabel, int index)>(tracks + 2);
         rows.Add(("Next", true, -1));
         rows.Add((LineText(requests[0]), false, 0));
-        if (requests.Count > 1)
+        if (tracks > 1)
             rows.Add(("Upcoming", true, -1));
-        for (int i = 1; i < requests.Count; i++)
+        for (int i = 1; i < tracks; i++)
             rows.Add((LineText(requests[i]), false, i));
+        bool cappedByMax = tracks < requests.Count;
 
-        int shownRows = rows.Count <= fit ? rows.Count : fit - 1;
+        // Room for every row, plus the "+N more" line when some tracks are left out by the maximum.
+        int shownRows = rows.Count + (cappedByMax ? 1 : 0) <= fit ? rows.Count : fit - 1;
         // Don't end on a separator with nothing under it.
         if (shownRows < rows.Count && shownRows > 0 && rows[shownRows - 1].isLabel)
             shownRows--;
@@ -278,10 +409,10 @@ internal class RequestsWindow : IZeepGUIDrawer
             gui.Text($"+{requests.Count - shownTracks} more", color, Row(content, shownRows, rowHeight), false, ImTextOverflow.Ellipsis);
     }
 
-    // The title with the count, e.g. "Track Requests - 2", with a pause icon while paused.
-    internal static string TitleText(int count, bool paused)
+    // The title with the count, e.g. "Track Requests - 2" (while paused a red icon is drawn after it).
+    internal static string TitleText(int count)
     {
-        return paused ? $"{Title} - {count} {PausedIcon}" : $"{Title} - {count}";
+        return $"{Title} - {count}";
     }
 
     // One list line: the track name.

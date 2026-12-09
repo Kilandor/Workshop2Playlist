@@ -47,6 +47,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> requestsWindowEnabled;
     public ConfigEntry<bool> requestsWindowShowList;
     public ConfigEntry<bool> requestsWindowHideWhenEmpty;
+    public ConfigEntry<int> requestsWindowMaxTracks;
     public ConfigEntry<float> requestsWindowOpacity;
     public ConfigEntry<int> requestsWindowWidth;
     public ConfigEntry<int> requestsWindowHeight;
@@ -114,7 +115,10 @@ public class Plugin : BaseUnityPlugin
         ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
         if (requestsWindow != null)
+        {
+            requestsWindow.SavePending();
             UIApi.RemoveZeepGUIDrawer(requestsWindow);
+        }
         harmony?.UnpatchSelf();
         harmony = null;
     }
@@ -200,6 +204,9 @@ public class Plugin : BaseUnityPlugin
             new AcceptableValueRange<float>(0.1f, 1f));
         requestsWindowShowList = Bind("5. Requests window", "Show list", true,
             "List the waiting tracks, next one first. Off shows only the title bar with the count.");
+        requestsWindowMaxTracks = Bind("5. Requests window", "Max tracks shown", 5,
+            "The most tracks the list shows; the rest are summed up as \"+N more\".",
+            new AcceptableValueRange<int>(1, 50));
         requestsWindowHeight = Bind("5. Requests window", "Window height", 200,
             "Height of the window with the list showing, in pixels. Resizing the window by its corner updates it.",
             new AcceptableValueRange<int>(80, 1200));
