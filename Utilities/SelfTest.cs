@@ -286,13 +286,13 @@ internal static class SelfTest
             return;
         }
         var request = core.debugRequests[0];
-        Check("window: count line", UI.RequestsWindow.CountText(core.debugRequests.Count, core.debugPaused) == "1 request waiting",
-            UI.RequestsWindow.CountText(core.debugRequests.Count, core.debugPaused));
+        string title = UI.RequestsWindow.TitleText(core.debugRequests.Count, core.debugPaused);
+        Check("window: title shows the count", title == "Track Requests - 1", title);
         string line = UI.RequestsWindow.LineText(0, request);
-        Check("window: list line shows track and requester",
-            line.StartsWith("1. " + request.name) && line.Contains(TestUser), line);
+        Check("window: list line shows the track", line == "1. " + request.name, line);
         await OnMain(core.pauseRequests);
-        Check("window: count shows paused", UI.RequestsWindow.CountText(core.debugRequests.Count, core.debugPaused).EndsWith("(paused)"));
+        title = UI.RequestsWindow.TitleText(core.debugRequests.Count, core.debugPaused);
+        Check("window: title shows paused", title.EndsWith("(paused)"), title);
         await Gap();
         await ClearRequests();
         // Next with an empty queue only lifts the pause.
