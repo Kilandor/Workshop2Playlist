@@ -166,15 +166,15 @@ public class Plugin : BaseUnityPlugin
         autoQueueEnabled = Bind("2. Requests", "Auto-queue", true,
             "After you queue next once, keep queuing requests until the queue is empty.");
         autoQueueStayOn = Bind("2. Requests", "Auto-queue stays on", false,
-            "Keep auto-queue on after the queue empties, so new requests are queued without pressing next.");
+            "Keep auto-queue on after the queue empties.");
         keepRequestsOnPlaylistLoad = Bind("2. Requests", "Keep on playlist change", true,
             "Carry waiting requests over when you load a different playlist.");
         preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,
             "Download requested tracks before adding them to the playlist.");
         searchRequestsEnabled = Bind("2. Requests", "Search by name", true,
-            "Requests without a link search for a track by name, \"name by author\" or \"by author\". Only a search that finds exactly one track is added; otherwise it's refunded.");
+            "Requests without a link search for a track by name, \"name by author\".");
         restoreQueueEnabled = Bind("2. Requests", "Auto-restore in new lobbies", true,
-            "Waiting requests are always saved. When you create a lobby, bring them back on their own, adding missing tracks to the playlist again. Anywhere else, or with this off, use /w2p restore.");
+            "When you create a lobby auto load saved request. Anywhere else, or with this off, use /w2p restore.");
 
         // 3. Limits
         maxRequestsPerUser = Bind("3. Limits", "Max requests per user", 0,
@@ -188,9 +188,9 @@ public class Plugin : BaseUnityPlugin
         randomPackSelection = Bind("3. Limits", "Random pack selection", true,
             "Pick a pack's tracks at random; off takes them in order.");
         allowPacks = Bind("3. Limits", "Allow packs", true,
-            "Accept Steam links to packs. Off: single tracks only (a track from a pack can still be requested by its zeepki.st link or by name). A Streamer.bot reward can override this.");
+            "Accept Steam links to packs.");
         maxAuthorTimeSec = Bind("3. Limits", "Max author time", 0,
-            "Refuse tracks whose author medal time is longer than this, in seconds (0 = no limit). Pack tracks over it are left out. A Streamer.bot reward can override this.",
+            "Refuse tracks whose author medal time is longer than this, in seconds (0 = no limit). Pack tracks over it are left out.",
             new AcceptableValueRange<int>(0, 3600));
 
         // 4. Keys (all unbound by default)
@@ -222,7 +222,7 @@ public class Plugin : BaseUnityPlugin
             "The most tracks the list shows; the rest are summed up as \"+N more\".",
             new AcceptableValueRange<int>(1, 50));
         requestsWindowHeight = Bind("5. Requests window", "Window height", 200,
-            "Height of the window with the list showing, in pixels. Resizing the window by its corner updates it.",
+            "Height of the window, in pixels. Resizing the window by its corner updates it.",
             new AcceptableValueRange<int>(80, 1200));
         requestsWindowWidth = Bind("5. Requests window", "Window width", 300,
             "Width of the window, in pixels. Resizing the window by its corner updates it.",
