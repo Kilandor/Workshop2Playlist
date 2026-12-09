@@ -14,8 +14,9 @@
  * where source is "graphql" or "steamcmd", with "-cache" appended when served from cache.
  * AuthorTime is the author medal time in seconds, CreatedAt the workshop upload time (ISO 8601)
  * and Hash the level's zeepki.st id; all three are null when only SteamCMD knew the level.
- * Errors:   { status: "error", code, reason, message }, reason being "invalid", "notFound",
- *           "ambiguous" (a search matched several tracks; adds "matches" and "examples") or "error".
+ * Errors:   { status: "error", code, reason, message }, reason being "invalid", "tooShort" (a
+ *           search under the minimum length), "notFound", "ambiguous" (a search matched several
+ *           tracks; adds "matches" and "examples") or "error".
  *
  * Server-specific settings live in config.php next to this file (see config.example.php).
  *
@@ -619,7 +620,7 @@ function handleSearch(string $raw): void
     }
     if ($text === '' || $tooShort($name) || $tooShort($author)) {
         writeLog('[INFO] Search too short: ' . oneLine($text));
-        sendError('Search for at least ' . SEARCH_MIN_LENGTH . ' characters of a track name or author', 400, 'invalid');
+        sendError('Search for at least ' . SEARCH_MIN_LENGTH . ' characters of a track name or author', 400, 'tooShort');
         return;
     }
 
