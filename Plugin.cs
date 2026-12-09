@@ -52,7 +52,8 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<Color> requestsWindowBackgroundColor;
     public ConfigEntry<Color> requestsWindowTitleBarColor;
     public ConfigEntry<Color> requestsWindowTextColor;
-    public ConfigEntry<Color> requestsWindowSeparatorColor;
+    public ConfigEntry<Color> requestsWindowNextSeparatorColor;
+    public ConfigEntry<Color> requestsWindowUpcomingSeparatorColor;
     private RequestsWindow requestsWindow;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
@@ -202,8 +203,10 @@ public class Plugin : BaseUnityPlugin
             "Title and track text.");
         requestsWindowTitleBarColor = Bind("6. Window style", "Custom title bar", new Color(0.16f, 0.16f, 0.2f),
             "Title bar background (Opacity applies too).");
-        requestsWindowSeparatorColor = Bind("6. Window style", "Separator color", new Color(1f, 0.773f, 0.192f),
-            "The \"Next\" and \"Upcoming\" lines and labels, in both color modes.");
+        requestsWindowNextSeparatorColor = Bind("6. Window style", "Next separator color", new Color(1f, 0.773f, 0.192f),
+            "The \"Next\" line and label, in both color modes.");
+        requestsWindowUpcomingSeparatorColor = Bind("6. Window style", "Upcoming separator color", new Color(0.4f, 0.7f, 1f),
+            "The \"Upcoming\" line and label, in both color modes.");
         requestsWindowCopyThemeColors.SettingChanged += (_, _) => requestsWindow?.CopyThemeColors();
 
         // 9. Dev / Debug
