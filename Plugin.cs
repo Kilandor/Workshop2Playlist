@@ -96,7 +96,9 @@ public class Plugin : BaseUnityPlugin
 #endif
         
         // Restored the first time a level loads while hosting.
-        Core.loadSavedQueue();
+        // One mod storage folder for the saved queue and the window position.
+        var storage = StorageApi.CreateModStorage(this);
+        Core.loadSavedQueue(storage);
         RacingApi.LevelLoaded += Core.levelLoaded;
         ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom += Core.onCreatedLobby;
         ZeepSDK.Multiplayer.MultiplayerApi.DisconnectedFromGame += Core.onLeftLobby;
@@ -107,7 +109,7 @@ public class Plugin : BaseUnityPlugin
         //Register Zua Functions
         ScriptingApi.RegisterFunction<ZuaFunctions.AddWorkshopItem>();
 
-        requestsWindow = new RequestsWindow(StorageApi.CreateModStorage(this));
+        requestsWindow = new RequestsWindow(storage);
         UIApi.AddZeepGUIDrawer(requestsWindow);
        
         Logger.LogInfo($"Plugin {MyPluginInfo.PLUGIN_GUID} is loaded!");

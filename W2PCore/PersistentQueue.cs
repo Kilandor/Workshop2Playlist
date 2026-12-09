@@ -1,13 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
 using ZeepkistClient;
 using ZeepkistNetworking;
 using ZeepSDK.Level;
 using ZeepSDK.Multiplayer;
+using ZeepSDK.Storage;
 
 namespace Workshop2Playlist;
 
@@ -42,7 +41,11 @@ internal class SavedQueueFile
 // request was already answered (and its redeem fulfilled) when it was first added.
 public partial class W2PCore
 {
-    private const string QueueFileName = "request-queue.json";
+    // Saved with ZeepSDK's mod storage (%AppData%\Zeepkist\Mods\<GUID>\request-queue.json, the
+    // same file earlier versions wrote by hand). Its writes go to a temp file that is swapped in,
+    // so a crash mid-write never leaves a broken queue.
+    private const string QueueFileName = "request-queue";
+    private static IModStorage storage;
     // A new lobby sends its own playlist (sometimes more than once) in its first seconds. An
     // auto-restore waits until no playlist change has been sent by anyone for QuietSeconds (and at
     // least MinWaitSeconds, so the lobby's first send has happened), but no longer than MaxWaitSeconds.
@@ -63,19 +66,18 @@ public partial class W2PCore
     private string createdLobbyId;
     private string restoreHintLobbyId;
 
-    private static string queueFilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Zeepkist", "Mods", MyPluginInfo.PLUGIN_GUID, QueueFileName);
-
     /// <summary>Reads the queue saved by the last session. Call once, after the config is bound.</summary>
-    internal void loadSavedQueue()
+    internal void loadSavedQueue(IModStorage modStorage)
     {
+        storage = modStorage;
         try
         {
-            string path = queueFilePath;
-            if (!File.Exists(path))
+            if (!storage.JsonFileExists(QueueFileName))
                 return;
-            var file = JsonConvert.DeserializeObject<SavedQueueFile>(File.ReadAllText(path));
+            var result = storage.TryLoadFromJson<SavedQueueFile>(QueueFileName);
+            if (!result.IsSuccess)
+                throw result.Exception ?? new Exception(result.Error);
+            var file = result.Value;
             var saved = file?.requests?.Where(r => r != null && !string.IsNullOrEmpty(r.uid)).ToList();
             if (saved == null || saved.Count == 0)
                 return;
@@ -102,6 +104,7 @@ public partial class W2PCore
     };
 
     // Writes the queue (and anything not restored yet, ahead of it) to disk. Main thread only.
+    // ZeepSDK logs a failed write itself.
     private void saveQueue()
     {
         try
@@ -111,16 +114,7 @@ public partial class W2PCore
             if (pendingRestore != null)
                 file.requests.AddRange(pendingRestore.Where(r => !queued.Contains(r.uid)));
             file.requests.AddRange(requestQueue.Select(toSaved));
-
-            string path = queueFilePath;
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            // Write a temp file and swap it in, so a crash mid-write never leaves a broken queue.
-            string temp = path + ".tmp";
-            File.WriteAllText(temp, JsonConvert.SerializeObject(file, Formatting.Indented));
-            if (File.Exists(path))
-                File.Replace(temp, path, null);
-            else
-                File.Move(temp, path);
+            storage?.SaveToJson(QueueFileName, file);
         }
         catch (Exception e)
         {
@@ -454,13 +448,15 @@ public partial class W2PCore
 
 #if DEBUG
     // For the in-game self-test (Debug builds only).
-    internal static string debugQueueFilePath => queueFilePath;
+    internal static string debugQueueFileName => QueueFileName + ".json";
     internal bool debugRestorePending => pendingRestore != null || restoreRunning;
 
     internal static SavedQueueFile debugReadSavedQueue()
     {
-        string path = queueFilePath;
-        return File.Exists(path) ? JsonConvert.DeserializeObject<SavedQueueFile>(File.ReadAllText(path)) : null;
+        if (storage == null || !storage.JsonFileExists(QueueFileName))
+            return null;
+        var result = storage.TryLoadFromJson<SavedQueueFile>(QueueFileName);
+        return result.IsSuccess ? result.Value : null;
     }
 
     // Restores the given saved requests as if they had been read at start-up.
