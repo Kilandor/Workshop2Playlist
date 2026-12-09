@@ -354,7 +354,7 @@ public class W2PCore
                 // The backend says why when it knows (no such level, not a link it understands,
                 // a search that matched several tracks).
                 string reason = data["reason"]?.ToString();
-                if (reason == "notFound" || reason == "invalid" || reason == "ambiguous")
+                if (reason == "notFound" || reason == "invalid" || reason == "ambiguous" || reason == "tooShort")
                     argsObj["reason"] = reason;
                 if (reason == "ambiguous")
                 {
