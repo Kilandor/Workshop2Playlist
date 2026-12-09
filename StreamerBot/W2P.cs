@@ -34,7 +34,8 @@ public class CPHInline
     private const int ProtocolVersion = 2;
 
     // Chat replies, keyed by the reason codes the mod sends. {refund} becomes
-    // " You have been refunded." when a channel point redeem was refunded.
+    // " You have been refunded." when a channel point redeem was refunded. {query} is what the
+    // viewer searched for (cut short) and {searched} is that in quotes, or "that track" for a link.
     private static readonly Dictionary<string, string> DefaultMessages = new Dictionary<string, string>
     {
         { "added", "@{user} Thanks! {track} by {author} has been added." },
@@ -45,8 +46,8 @@ public class CPHInline
         { "offline", "@{user} Track requests can't be added right now.{refund}" },
         { "noResponse", "@{user} The game didn't respond, so your request wasn't added.{refund}" },
         { "invalid", "@{user} Send a Steam Workshop or zeepki.st link, or a track name (add \"by <author>\" to narrow it down).{refund}" },
-        { "notFound", "@{user} Couldn't find that track{id}.{refund}" },
-        { "ambiguous", "@{user} {matches} tracks match that, e.g. {examples}. Please be more specific: add \"by <author>\" or use a zeepki.st link.{refund}" },
+        { "notFound", "@{user} Couldn't find {searched}{id}.{refund}" },
+        { "ambiguous", "@{user} {matches} tracks match {searched}, e.g. {examples}. Please be more specific: add \"by <author>\" or use a zeepki.st link.{refund}" },
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
         { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a Steam Workshop or zeepki.st link, or a track name." },
         { "requestsOff", "Track requests are now disabled." },
@@ -330,6 +331,8 @@ public class CPHInline
         // What the viewer asked for: a workshop id or a zeepki.st level id. Older mods only
         // send workshopId.
         string requestedId = FirstNonEmpty(Arg("id"), Arg("workshopId"));
+        // Search text and examples are cut short so a reply stays readable in chat.
+        string query = Shorten(Arg("query"), MaxQueryLength);
         if (user != "")
         {
             Say(key, new Dictionary<string, string>
@@ -339,9 +342,10 @@ public class CPHInline
                 { "author", FirstNonEmpty(Arg("author"), "unknown") },
                 { "count", count.ToString() },
                 { "id", requestedId != "" ? " (ID " + requestedId + ")" : "" },
-                { "query", Arg("query") },
+                { "query", query },
+                { "searched", query != "" ? "\"" + query + "\"" : "that track" },
                 { "matches", FirstNonEmpty(Arg("matches"), "Several") },
-                { "examples", Arg("examples") },
+                { "examples", ShortExamples(Arg("examples")) },
                 { "refund", refunded ? " You have been refunded." : "" },
             });
         }
@@ -955,6 +959,30 @@ public class CPHInline
     }
 
     // ---------------------------------------------------------------- helpers
+
+    private const int MaxQueryLength = 30;
+    private const int MaxExampleLength = 35;
+    private const int MaxExamples = 2;
+
+    // Cuts text to at most max characters, ending in "..." when it was cut.
+    private static string Shorten(string text, int max)
+    {
+        text = (text ?? "").Trim();
+        return text.Length <= max ? text : text.Substring(0, max - 3).TrimEnd() + "...";
+    }
+
+    // The mod sends up to three "Name by Author" examples joined with "; ": keep two, each short.
+    private static string ShortExamples(string examples)
+    {
+        var kept = new List<string>();
+        foreach (string example in examples.Split(new[] { "; " }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (kept.Count == MaxExamples)
+                break;
+            kept.Add(Shorten(example, MaxExampleLength));
+        }
+        return string.Join("; ", kept);
+    }
 
     private void Say(string key, Dictionary<string, string> values)
     {
