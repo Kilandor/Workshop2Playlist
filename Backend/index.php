@@ -611,8 +611,9 @@ function handleSearch(string $raw): void
     $tooShort = function (?string $s): bool {
         return $s !== null && (function_exists('mb_strlen') ? mb_strlen($s) : strlen($s)) < SEARCH_MIN_LENGTH;
     };
-    // "Stand by Me": "Me" is too short for an author, so search the whole text as a name.
-    $plainName = $name !== null && $author !== null && ($tooShort($name) || $tooShort($author));
+    // "Stand by Me" or "By Me": "Me" is too short for an author, so search the whole text as a
+    // name. The whole text still has to be long enough.
+    $plainName = $tooShort($name) || $tooShort($author);
     if ($plainName) {
         [$name, $author] = [$text, null];
     }

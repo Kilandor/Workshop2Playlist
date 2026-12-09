@@ -1053,7 +1053,8 @@ public class CPHInline
     // ---------------------------------------------------------------- helpers
 
     private const int MaxQueryLength = 30;
-    private const int MaxExampleLength = 35;
+    private const int MaxExampleName = 30;
+    private const int MaxExampleAuthor = 25;
     private const int MaxExamples = 2;
 
     // Cuts text to at most max characters, ending in "..." when it was cut.
@@ -1063,7 +1064,9 @@ public class CPHInline
         return text.Length <= max ? text : text.Substring(0, max - 3).TrimEnd() + "...";
     }
 
-    // The mod sends up to three "Name by Author" examples joined with "; ": keep two, each short.
+    // The mod sends up to three "Name by Author" examples joined with "; ": keep two, with the
+    // name and author shortened separately so the author (what viewers add to narrow it down)
+    // always shows.
     private static string ShortExamples(string examples)
     {
         var kept = new List<string>();
@@ -1071,7 +1074,10 @@ public class CPHInline
         {
             if (kept.Count == MaxExamples)
                 break;
-            kept.Add(Shorten(example, MaxExampleLength));
+            int by = example.LastIndexOf(" by ", StringComparison.Ordinal);
+            kept.Add(by < 0
+                ? Shorten(example, MaxExampleName)
+                : Shorten(example.Substring(0, by), MaxExampleName) + " by " + Shorten(example.Substring(by + 4), MaxExampleAuthor));
         }
         return string.Join("; ", kept);
     }
