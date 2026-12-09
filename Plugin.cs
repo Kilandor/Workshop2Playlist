@@ -44,7 +44,11 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> requestsWindowShowList;
     public ConfigEntry<bool> requestsWindowHideWhenEmpty;
     public ConfigEntry<float> requestsWindowOpacity;
-    public ConfigEntry<bool> requestsWindowCustomColors;
+    public ConfigEntry<int> requestsWindowWidth;
+    public ConfigEntry<int> requestsWindowHeight;
+    public ConfigEntry<WindowColorMode> requestsWindowColorMode;
+    public ConfigEntry<bool> requestsWindowCopyThemeColors;
+    public ConfigEntry<int> requestsWindowCornerRadius;
     public ConfigEntry<Color> requestsWindowBackgroundColor;
     public ConfigEntry<Color> requestsWindowTitleBarColor;
     public ConfigEntry<Color> requestsWindowTextColor;
@@ -165,7 +169,8 @@ public class Plugin : BaseUnityPlugin
         keyToggleShuffle = Bind("4. Keys", "Toggle shuffle", KeyCode.None, "Key to toggle playlist shuffle.");
         keyToggleRequestsWindow = Bind("4. Keys", "Toggle requests window", KeyCode.None, "Key to show or hide the requests window.");
 
-        // 5. Requests window (drag its title bar to move it, its corner to resize it)
+        // 5. Requests window (drag its title bar to move it, its corner to resize it).
+        // Key names are picked so the settings list them in a sensible order.
         requestsWindowEnabled = Bind("5. Requests window", "Enabled", true,
             "Show a window with the requests still waiting while you host.");
         requestsWindowHideWhenEmpty = Bind("5. Requests window", "Hide when empty", true,
@@ -175,21 +180,35 @@ public class Plugin : BaseUnityPlugin
             new AcceptableValueRange<float>(0.1f, 1f));
         requestsWindowShowList = Bind("5. Requests window", "Show list", true,
             "List the waiting tracks, next one first. Off shows only the title bar with the count.");
-        requestsWindowCustomColors = Bind("5. Requests window", "Custom colors", false,
-            "Use the colors below instead of the ZeepSDK theme.");
-        requestsWindowBackgroundColor = Bind("5. Requests window", "Background color", new Color(0.08f, 0.08f, 0.1f),
+        requestsWindowHeight = Bind("5. Requests window", "Window height", 200,
+            "Height of the window with the list showing, in pixels. Resizing the window by its corner updates it.",
+            new AcceptableValueRange<int>(80, 1200));
+        requestsWindowWidth = Bind("5. Requests window", "Window width", 300,
+            "Width of the window, in pixels. Resizing the window by its corner updates it.",
+            new AcceptableValueRange<int>(120, 1600));
+
+        // 6. Window style
+        requestsWindowColorMode = Bind("6. Window style", "Color mode", WindowColorMode.Theme,
+            "Theme uses the ZeepSDK theme's colors; Custom uses the colors below.");
+        requestsWindowCopyThemeColors = Bind("6. Window style", "Copy theme colors", false,
+            "[button] Fill the custom colors with the current theme's colors and switch to Custom, as a starting point.");
+        requestsWindowCornerRadius = Bind("6. Window style", "Corner radius", 8,
+            "How rounded the window corners are, in pixels (0 = square).",
+            new AcceptableValueRange<int>(0, 30));
+        requestsWindowBackgroundColor = Bind("6. Window style", "Custom background", new Color(0.08f, 0.08f, 0.1f),
             "Window background (Opacity sets how see-through it is).");
-        requestsWindowTitleBarColor = Bind("5. Requests window", "Title bar color", new Color(0.16f, 0.16f, 0.2f),
-            "Title bar background (Opacity applies too).");
-        requestsWindowTextColor = Bind("5. Requests window", "Text color", Color.white,
+        requestsWindowTextColor = Bind("6. Window style", "Custom text", Color.white,
             "Title and track text.");
+        requestsWindowTitleBarColor = Bind("6. Window style", "Custom title bar", new Color(0.16f, 0.16f, 0.2f),
+            "Title bar background (Opacity applies too).");
+        requestsWindowCopyThemeColors.SettingChanged += (_, _) => requestsWindow?.CopyThemeColors();
 
         // 9. Dev / Debug
         debugEnabled = Bind("9. Dev / Debug", "Debug Logs", false, "Extra log output for troubleshooting.");
     }
 
     // Groups the sections into tabs in ZeepSDK's mod settings. Section names stay as they are, so
-    // saved settings carry over; a section not listed here still shows, below the tabs.
+    // saved settings carry over. Every section has to be listed: one that isn't shows below the tabs.
     private void SettingsTabs()
     {
         SettingsApi.ConfigureModSettingsTabs(this, tabs =>
@@ -198,16 +217,7 @@ public class Plugin : BaseUnityPlugin
             tabs.Tab("Requests", "2. Requests");
             tabs.Tab("Limits", "3. Limits");
             tabs.Tab("Keys", "4. Keys");
-            // Listed one by one to keep them in a sensible order rather than alphabetical.
-            tabs.Tab("Window")
-                .Entry(requestsWindowEnabled)
-                .Entry(requestsWindowShowList)
-                .Entry(requestsWindowHideWhenEmpty)
-                .Entry(requestsWindowOpacity)
-                .Entry(requestsWindowCustomColors)
-                .Entry(requestsWindowBackgroundColor)
-                .Entry(requestsWindowTitleBarColor)
-                .Entry(requestsWindowTextColor);
+            tabs.Tab("Window", "5. Requests window", "6. Window style");
         });
     }
 
