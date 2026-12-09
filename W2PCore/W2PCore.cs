@@ -713,13 +713,23 @@ public partial class W2PCore
     // the last playlist change; if one is waiting, the latest choice is what gets sent.
     private const float PlaylistChangeGapSeconds = 3f;
     private static float lastPlaylistChangeTime = -100f;
+    // Seconds since startup, readable from any thread (a playlist send may not be on the main one).
+    private static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    internal static float clockNow => (float)clock.Elapsed.TotalSeconds;
+    internal static float secondsSincePlaylistSent => clockNow - lastPlaylistChangeTime;
+
+    /// <summary>Any playlist change sent to the server, by W2P or anything else (PlaylistSendPatch).</summary>
+    internal static void notePlaylistSent()
+    {
+        lastPlaylistChangeTime = clockNow;
+    }
     private bool nextLevelSendScheduled;
 
     // A playlist change was just sent. It carries the full current state, so any queued resync is no
     // longer needed; a change from anything but the resync itself also resets the retry count.
     internal static void markPlaylistChanged(bool fromResync = false)
     {
-        lastPlaylistChangeTime = UnityEngine.Time.unscaledTime;
+        lastPlaylistChangeTime = clockNow;
         resyncQueued = false;
         resyncToken++;
         if (!fromResync)
@@ -782,7 +792,7 @@ public partial class W2PCore
 
     private void sendDesiredNextLevel()
     {
-        float wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime;
+        float wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - clockNow;
         if (wait > 0f)
         {
             if (!nextLevelSendScheduled)
@@ -814,8 +824,12 @@ public partial class W2PCore
     // The host accepted the playlist menu with their own next level this round.
     private bool hostPickedThisRound;
 
+    // Counts the host accepting the playlist menu, so a restore can tell the host changed the playlist.
+    private int hostPlaylistAccepts;
+
     internal void onHostAcceptedPlaylist()
     {
+        hostPlaylistAccepts++;
         var lobby = ZeepkistNetwork.CurrentLobby;
         int next = lobby.NextPlaylistIndex;
         if (relineAfterAccept)
@@ -857,7 +871,7 @@ public partial class W2PCore
             // Recheck after each wait: another change (e.g. the host accepting the menu) may have
             // gone out meanwhile and restarted the gap.
             float wait;
-            while ((wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime) > 0f)
+            while ((wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - clockNow) > 0f)
             {
                 await Task.Delay(TimeSpan.FromSeconds(wait));
                 await MainThread.Switch();
