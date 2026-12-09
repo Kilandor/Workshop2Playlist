@@ -30,7 +30,7 @@
     <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="runtime" />
     <PackageReference Include="BepInEx.PluginInfoProps" Version="2.1.0" />
     <PackageReference Include="Zeepkist.GameLibs" Version="18.10.2087" ExcludeAssets="runtime" />
-    <PackageReference Include="ZeepSDK" Version="2.2.0" ExcludeAssets="runtime" />
+    <PackageReference Include="ZeepSDK" Version="2.7.6" ExcludeAssets="runtime" />
   </ItemGroup>
   
   <ItemGroup Condition="'$(TargetFramework.TrimEnd(`0123456789`))' == 'net'">

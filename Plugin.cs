@@ -11,13 +11,14 @@ using Workshop2Playlist.UI;
 using ZeepSDK.ChatCommands;
 using ZeepSDK.Racing;
 using ZeepSDK.Scripting;
+using ZeepSDK.Settings;
 using ZeepSDK.Storage;
 using ZeepSDK.UI;
 
 namespace Workshop2Playlist;
 
 [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
-[BepInDependency("ZeepSDK")]
+[BepInDependency("ZeepSDK", "2.7.6")] // settings tabs need 2.7.6
 [BepInDependency("ZtreamerBot")]
 public class Plugin : BaseUnityPlugin
 {
@@ -40,10 +41,13 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> autoQueueStayOn;
 
     public ConfigEntry<bool> requestsWindowEnabled;
-    public ConfigEntry<bool> requestsWindowShowCount;
     public ConfigEntry<bool> requestsWindowShowList;
     public ConfigEntry<bool> requestsWindowHideWhenEmpty;
     public ConfigEntry<float> requestsWindowOpacity;
+    public ConfigEntry<bool> requestsWindowCustomColors;
+    public ConfigEntry<Color> requestsWindowBackgroundColor;
+    public ConfigEntry<Color> requestsWindowTitleBarColor;
+    public ConfigEntry<Color> requestsWindowTextColor;
     private RequestsWindow requestsWindow;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
@@ -60,6 +64,7 @@ public class Plugin : BaseUnityPlugin
         Core = new W2PCore();
         baseLogger = Logger;
         ConfigSetup();
+        SettingsTabs();
 
         harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
         harmony.PatchAll();
@@ -168,13 +173,42 @@ public class Plugin : BaseUnityPlugin
         requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
             "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
             new AcceptableValueRange<float>(0.1f, 1f));
-        requestsWindowShowCount = Bind("5. Requests window", "Show count", true,
-            "Show how many requests are waiting.");
         requestsWindowShowList = Bind("5. Requests window", "Show list", true,
-            "List the waiting tracks and who requested them, next one first.");
+            "List the waiting tracks, next one first. Off shows only the title bar with the count.");
+        requestsWindowCustomColors = Bind("5. Requests window", "Custom colors", false,
+            "Use the colors below instead of the ZeepSDK theme.");
+        requestsWindowBackgroundColor = Bind("5. Requests window", "Background color", new Color(0.08f, 0.08f, 0.1f),
+            "Window background (Opacity sets how see-through it is).");
+        requestsWindowTitleBarColor = Bind("5. Requests window", "Title bar color", new Color(0.16f, 0.16f, 0.2f),
+            "Title bar background (Opacity applies too).");
+        requestsWindowTextColor = Bind("5. Requests window", "Text color", Color.white,
+            "Title and track text.");
 
         // 9. Dev / Debug
         debugEnabled = Bind("9. Dev / Debug", "Debug Logs", false, "Extra log output for troubleshooting.");
+    }
+
+    // Groups the sections into tabs in ZeepSDK's mod settings. Section names stay as they are, so
+    // saved settings carry over; a section not listed here still shows, below the tabs.
+    private void SettingsTabs()
+    {
+        SettingsApi.ConfigureModSettingsTabs(this, tabs =>
+        {
+            tabs.Tab("General", "1. General", "9. Dev / Debug");
+            tabs.Tab("Requests", "2. Requests");
+            tabs.Tab("Limits", "3. Limits");
+            tabs.Tab("Keys", "4. Keys");
+            // Listed one by one to keep them in a sensible order rather than alphabetical.
+            tabs.Tab("Window")
+                .Entry(requestsWindowEnabled)
+                .Entry(requestsWindowShowList)
+                .Entry(requestsWindowHideWhenEmpty)
+                .Entry(requestsWindowOpacity)
+                .Entry(requestsWindowCustomColors)
+                .Entry(requestsWindowBackgroundColor)
+                .Entry(requestsWindowTitleBarColor)
+                .Entry(requestsWindowTextColor);
+        });
     }
 
     // Config.Bind with a wrapped tooltip, carrying over the saved value of a renamed/moved setting.

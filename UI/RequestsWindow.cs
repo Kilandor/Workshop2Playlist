@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Imui.Controls;
 using Imui.Core;
 using Imui.Rendering;
@@ -10,20 +11,24 @@ using ZeepSDK.UI;
 namespace Workshop2Playlist.UI;
 
 /// <summary>
-/// The in-game requests window: how many requests are waiting and which tracks, in play order.
+/// The in-game requests window: the waiting count in its title and the waiting tracks, in play order.
 /// Drawn by ZeepSDK's Imui loop, which runs in Unity's Update, so everything here is on the main thread.
 /// </summary>
 internal class RequestsWindow : IZeepGUIDrawer
 {
-    private const string Title = "Track requests";
+    // Imui identifies a window by the title it was first drawn with; the shown title is set separately.
+    private const string WindowId = "W2P track requests";
+    private const string Title = "Track Requests";
     private const string RectFile = "requests-window";
-    private const float DefaultWidth = 320f;
-    private const float DefaultHeight = 220f;
+    private const float DefaultWidth = 300f;
+    private const float DefaultHeight = 200f;
     // Wait for the window to sit still this long before saving where it was moved to.
     private const float SaveDelaySeconds = 1f;
 
     private readonly IModStorage storage;
+    // Where the window is and how big it is with the list showing (what gets saved).
     private ImRect? savedRect;
+    private float listHeight;
     private ImRect lastRect;
     private float lastRectChange = -1f;
     private bool failedOnce;
@@ -32,6 +37,7 @@ internal class RequestsWindow : IZeepGUIDrawer
     {
         this.storage = storage;
         savedRect = LoadRect();
+        listHeight = savedRect?.H ?? DefaultHeight;
     }
 
     public void OnZeepGUI(ImGui gui)
@@ -39,28 +45,49 @@ internal class RequestsWindow : IZeepGUIDrawer
         var plugin = Plugin.Instance;
         if (plugin == null || Plugin.Core == null || !plugin.requestsWindowEnabled.Value || !Utilities.CanControlPlaylist())
             return;
-        bool showCount = plugin.requestsWindowShowCount.Value;
-        bool showList = plugin.requestsWindowShowList.Value;
         var requests = Plugin.Core.requests;
-        if ((!showCount && !showList) || (requests.Count == 0 && plugin.requestsWindowHideWhenEmpty.Value))
+        if (requests.Count == 0 && plugin.requestsWindowHideWhenEmpty.Value)
             return;
+        bool showList = plugin.requestsWindowShowList.Value;
 
-        // Only the backgrounds are see-through; text stays fully readable.
+        // Opacity only applies to the backgrounds; text stays solid.
         byte alpha = (byte)Mathf.RoundToInt(Mathf.Clamp01(plugin.requestsWindowOpacity.Value) * 255f);
+        bool customColors = plugin.requestsWindowCustomColors.Value;
         var box = gui.Style.Window.Box;
+        var titleBar = gui.Style.Window.TitleBar;
+        if (customColors)
+        {
+            box.BackColor = plugin.requestsWindowBackgroundColor.Value;
+            titleBar.BackColor = plugin.requestsWindowTitleBarColor.Value;
+            titleBar.FrontColor = plugin.requestsWindowTextColor.Value;
+        }
         box.BackColor.a = alpha;
         box.BorderColor.a = (byte)Math.Min((int)box.BorderColor.a, alpha);
-        var titleBar = gui.Style.Window.TitleBar;
         titleBar.BackColor.a = alpha;
+        titleBar.FrontColor.a = 255;
+        Color32 textColor = customColors ? (Color32)plugin.requestsWindowTextColor.Value : gui.Style.Text.Color;
+        textColor.a = 255;
+
         gui.PushStyle(ref gui.Style.Window.Box, box);
         gui.PushStyle(ref gui.Style.Window.TitleBar, titleBar);
         try
         {
-            gui.BeginWindow(Title, savedRect ?? DefaultRect(gui), ImWindowFlag.NoCloseButton);
+            // Without the list only the title bar shows, so there is nothing to resize.
+            var flags = ImWindowFlag.NoCloseButton | (showList ? ImWindowFlag.None : ImWindowFlag.NoResizing);
+            gui.BeginWindow(WindowId, savedRect ?? DefaultRect(gui), flags);
             try
             {
-                DrawContents(gui, requests, showCount, showList);
-                TrackRect(gui);
+                if (gui.WindowManager.TryGetDrawingWindowId(out uint id))
+                {
+                    ref ImWindowState state = ref gui.WindowManager.GetWindowState(id);
+                    state.Title = Plugin.Core.requestsPaused
+                        ? $"{Title} - {requests.Count} (paused)"
+                        : $"{Title} - {requests.Count}";
+                    FitHeight(gui, ref state, showList);
+                    if (showList)
+                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor);
+                    TrackRect(state.Rect, showList);
+                }
             }
             catch (Exception e)
             {
@@ -78,32 +105,45 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
     }
 
-    private static void DrawContents(ImGui gui, System.Collections.Generic.IReadOnlyList<RequestQueue> requests,
-        bool showCount, bool showList)
+    // With the list off the window shrinks to its title bar; turning it back on restores the height.
+    // The top edge stays where it is either way (Imui's Y axis points up).
+    private void FitHeight(ImGui gui, ref ImWindowState state, bool showList)
     {
-        if (showCount)
+        float titleHeight = ImWindow.GetTitleBarHeight(gui);
+        if (showList && state.Rect.H > titleHeight + 1f)
         {
-            string count = requests.Count == 1 ? "1 request waiting" : $"{requests.Count} requests waiting";
-            if (Plugin.Core.requestsPaused)
-                count += " (paused)";
-            gui.Text(count);
-        }
-        if (!showList || requests.Count == 0)
+            // Showing the list at whatever height the user resized it to.
+            listHeight = state.Rect.H;
             return;
-        if (showCount)
-            gui.Separator();
-
-        gui.BeginScrollable();
-        for (int i = 0; i < requests.Count; i++)
-        {
-            var request = requests[i];
-            string requester = request.request?.User ?? "";
-            string line = $"{i + 1}. {request.name}";
-            if (requester != "")
-                line += $"  ({requester})";
-            gui.Text(line, false, ImTextOverflow.Ellipsis);
         }
-        gui.EndScrollable();
+        float height = showList ? Math.Max(listHeight, ImWindow.MIN_HEIGHT) : titleHeight;
+        if (Mathf.Approximately(state.Rect.H, height))
+            return;
+        float top = state.Rect.Top;
+        state.Rect.H = height;
+        state.Rect.Y = top - height;
+    }
+
+    // One line per track, as many as fit; the rest are summed up on the last line. The text is
+    // drawn straight into the content area, outside the layout, so the window never scrolls.
+    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color)
+    {
+        if (requests.Count == 0)
+            return;
+        float rowHeight = gui.GetTextLineHeight() + 2f;
+        int rows = Mathf.FloorToInt(content.H / rowHeight);
+        if (rows <= 0)
+            return;
+        int shown = requests.Count <= rows ? requests.Count : rows - 1;
+        for (int i = 0; i < shown; i++)
+            gui.Text($"{i + 1}. {requests[i].name}", color, Row(content, i, rowHeight), false, ImTextOverflow.Ellipsis);
+        if (shown < requests.Count)
+            gui.Text($"+{requests.Count - shown} more", color, Row(content, shown, rowHeight), false, ImTextOverflow.Ellipsis);
+    }
+
+    private static ImRect Row(ImRect content, int index, float rowHeight)
+    {
+        return new ImRect(content.X, content.Top - (index + 1) * rowHeight, content.W, rowHeight);
     }
 
     // Top right, below the game's own top bar; the user can move and resize it from there.
@@ -115,12 +155,12 @@ internal class RequestsWindow : IZeepGUIDrawer
         return new ImRect(screen.X + screen.W - width - 20f, screen.Y + screen.H - height - 120f, width, height);
     }
 
-    // Remembers where the user moved or resized the window, saved once it stops changing.
-    private void TrackRect(ImGui gui)
+    // Remembers where the user moved or resized the window, saved once it stops changing. The
+    // saved size is always the one with the list showing.
+    private void TrackRect(ImRect rect, bool showList)
     {
-        if (!gui.WindowManager.TryGetDrawingWindowId(out uint id))
-            return;
-        ImRect rect = gui.WindowManager.GetWindowState(id).Rect;
+        if (!showList)
+            rect = new ImRect(rect.X, rect.Top - listHeight, rect.W, listHeight);
         float now = Time.unscaledTime;
         if (!rect.Equals(lastRect))
         {
