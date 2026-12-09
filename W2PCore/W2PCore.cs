@@ -305,7 +305,9 @@ public class W2PCore
                         requestedUids.Add(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
-                        lastAuthor = author;
+                        // Shown in chat and on screen: the uploader's current Steam name, as
+                        // zeepki.st shows it; the name in the level file goes stale on a rename.
+                        lastAuthor = level["SteamName"]?.Type == JTokenType.String ? (string)level["SteamName"] : author;
                         lastTrack = name;
                         lastLevel = level;
                     }
