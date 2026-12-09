@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using ZeepkistClient;
 using ZeepkistNetworking;
+using ZeepSDK.Multiplayer;
 
 namespace Workshop2Playlist;
 
@@ -73,41 +74,12 @@ internal static class SelfTest
         {
             // A request still being processed could land in the middle of the test.
             EnsureIdle();
-            // The test resets the queue, which would drop real requests already waiting.
-            if (core.debugRequests.Count > 0)
-            {
-                Log($"{core.debugRequests.Count} request(s) are waiting; play or reset them first, then run again.",
-                    Utilities.LogLevel.Error);
-                Utilities.SendLocalChatMessage("Self-test: requests are waiting; play or reset them first.");
-                failed++;
-                return;
-            }
-            // The test's resets would also throw away requests saved from last session.
-            if (core.debugHasSavedRequests)
-            {
-                Log("Requests saved from last session haven't been restored; use /w2p restore (or /w2p reset), then run again.",
-                    Utilities.LogLevel.Error);
-                Utilities.SendLocalChatMessage("Self-test: restore or reset the saved requests first.");
-                failed++;
-                return;
-            }
-            // 0. The test tracks must not be on the playlist yet, or duplicate filtering would
-            //    decide the results. Checked before anything is changed.
+            // Debug only: start from a clean slate every time. Waiting and saved requests are thrown
+            // away and the playlist is replaced by just Level A-01, so none of the test tracks are
+            // on it and duplicate filtering can't decide the results.
             var single1 = await FixtureUids(SingleUrl);
-            var single2 = await FixtureUids(Single2Url);
-            var single3 = await FixtureUids(Single3Url);
             var pack = await FixtureUids(PackUrl);
-            EnsureLobby();
-            var present = single1.Concat(single2).Concat(single3).Concat(pack)
-                .Where(uid => Playlist.Any(l => l.UID == uid)).ToList();
-            if (present.Count > 0)
-            {
-                Log($"{present.Count} test track(s) are already on the playlist; load a playlist without them and run again.",
-                    Utilities.LogLevel.Error);
-                Utilities.SendLocalChatMessage("Self-test: load a playlist without the test tracks first.");
-                failed++;
-                return;
-            }
+            await ResetToStartPlaylist();
 
             EnsureIdle();
             autoQueue = plugin.autoQueueEnabled.Value;
@@ -282,7 +254,7 @@ internal static class SelfTest
                 plugin.maxAuthorTimeSec.Value = maxAuthorTime;
             }
             running = false;
-            string summary = $"Done: {passed} passed, {failed} failed, {skipped} skipped. The test tracks stay on the playlist; load a fresh playlist before running again.";
+            string summary = $"Done: {passed} passed, {failed} failed, {skipped} skipped. The test tracks stay on the playlist until the next run clears it.";
             Log(summary, failed > 0 ? Utilities.LogLevel.Error : Utilities.LogLevel.Info);
             Utilities.SendLocalChatMessage("W2P self-test " + summary);
         }
@@ -481,6 +453,29 @@ internal static class SelfTest
     }
 
     private static List<OnlineZeeplevel> Playlist => ZeepkistNetwork.CurrentLobby.Playlist;
+
+    // The one track the playlist is cut down to before the test (a built-in adventure level).
+    private const string StartLevelUid = "ea1";
+    private const string StartLevelName = "Level A-01";
+    private const string StartLevelAuthor = "Yannic";
+
+    // Resets the request queue (and the saved requests) and replaces the playlist with just the
+    // start level. The send waits out the gap since the last playlist change like any other.
+    private static async Task ResetToStartPlaylist()
+    {
+        await OnMain(Plugin.Core.resetRequestQueue);
+        EnsureLobby();
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        lobby.Playlist.Clear();
+        MultiplayerApi.AddLevelToPlaylist(new PlaylistItem(StartLevelUid, 0, StartLevelName, StartLevelAuthor), false);
+        lobby.CurrentPlaylistIndex = 0;
+        lobby.NextPlaylistIndex = 0;
+        if (!await W2PCore.asyncUpdateServerPlaylist())
+            throw new AbortTest("couldn't send the cleared playlist");
+        await MainThread.Switch();
+        EnsureLobby();
+        Log($"Playlist cleared to {StartLevelName}.");
+    }
 
     private static async Task RestoreScenario()
     {
