@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Imui.Controls;
 using Imui.Core;
 using Imui.Rendering;
@@ -7,6 +8,7 @@ using Imui.Style;
 using UnityEngine;
 using ZeepSDK.Storage;
 using ZeepSDK.UI;
+using ZeepkistClient;
 
 namespace Workshop2Playlist.UI;
 
@@ -78,7 +80,7 @@ internal class RequestsWindow : IZeepGUIDrawer
         var plugin = Plugin.Instance;
         if (plugin == null || Plugin.Core == null || !plugin.requestsWindowEnabled.Value || !Utilities.CanControlPlaylist())
             return;
-        var requests = Plugin.Core.requests;
+        var requests = DisplayedRequests(Plugin.Core.requests);
         if (requests.Count == 0 && plugin.requestsWindowHideWhenEmpty.Value)
             return;
         bool showList = plugin.requestsWindowShowList.Value;
@@ -138,7 +140,8 @@ internal class RequestsWindow : IZeepGUIDrawer
                         state.Title = $"{Title} - {requests.Count}";
                     UpdateSize(gui, ref state, showList);
                     if (showList)
-                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor,
+                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests,
+                            plugin.requestsWindowMaxTracks.Value, textColor,
                             plugin.requestsWindowNextSeparatorColor.Value,
                             plugin.requestsWindowUpcomingSeparatorColor.Value);
                 }
@@ -160,6 +163,34 @@ internal class RequestsWindow : IZeepGUIDrawer
             gui.PopStyle<ImStyleWindowTitleBar>();
             gui.PopStyle<ImStyleBox>();
         }
+    }
+
+    // The requests to show: only those whose track is still on the playlist (with "Keep on playlist
+    // change" off, a new playlist can leave some behind that can't play), and the one the lobby
+    // will play next first, in case the host picked a later request in the playlist menu.
+    private static List<RequestQueue> DisplayedRequests(IReadOnlyList<RequestQueue> queue)
+    {
+        var shown = new List<RequestQueue>(queue.Count);
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        var playlist = lobby?.Playlist;
+        if (playlist == null || queue.Count == 0)
+            return shown;
+        var onPlaylist = new HashSet<string>(playlist.Select(l => l.UID));
+        foreach (var request in queue)
+            if (onPlaylist.Contains(request.uid))
+                shown.Add(request);
+        int next = lobby.NextPlaylistIndex;
+        if (shown.Count > 1 && next >= 0 && next < playlist.Count)
+        {
+            int index = shown.FindIndex(r => r.uid == playlist[next].UID);
+            if (index > 0)
+            {
+                var picked = shown[index];
+                shown.RemoveAt(index);
+                shown.Insert(0, picked);
+            }
+        }
+        return shown;
     }
 
     private static ImTextSettings TitleTextSettings(ImGui gui) =>
@@ -227,7 +258,15 @@ internal class RequestsWindow : IZeepGUIDrawer
 
         bool settingsChanged = configured != appliedSize;
         bool listToggled = lastShowList != showList;
+        bool wasShowingList = lastShowList == true;
         lastShowList = showList;
+        // The list was turned off before a resize by the corner settled: keep the new size.
+        if (listToggled && wasShowingList && !settingsChanged
+            && (state.Rect.W != appliedSize.x || state.Rect.H != appliedSize.y))
+        {
+            WriteSize(new Vector2(state.Rect.W, state.Rect.H));
+            configured = appliedSize;
+        }
         if (settingsChanged || listToggled)
         {
             appliedSize = configured;
@@ -258,12 +297,43 @@ internal class RequestsWindow : IZeepGUIDrawer
         var size = new Vector2(state.Rect.W, showList ? state.Rect.H : appliedSize.y);
         if (size != appliedSize)
         {
-            plugin.requestsWindowWidth.Value = Mathf.RoundToInt(size.x);
-            plugin.requestsWindowHeight.Value = Mathf.RoundToInt(size.y);
-            // The settings may have clamped or rounded it: show what was saved.
-            appliedSize = new Vector2(plugin.requestsWindowWidth.Value, plugin.requestsWindowHeight.Value);
+            WriteSize(size);
             SetSize(ref state, appliedSize.x, showList ? appliedSize.y : titleHeight);
             lastRect = state.Rect;
+        }
+    }
+
+    private void WriteSize(Vector2 size)
+    {
+        var plugin = Plugin.Instance;
+        plugin.requestsWindowWidth.Value = Mathf.RoundToInt(size.x);
+        plugin.requestsWindowHeight.Value = Mathf.RoundToInt(size.y);
+        // The settings may have clamped or rounded it: show what was saved.
+        appliedSize = new Vector2(plugin.requestsWindowWidth.Value, plugin.requestsWindowHeight.Value);
+    }
+
+    /// <summary>
+    /// On shutdown: saves a move or resize that hadn't settled yet, so it isn't lost.
+    /// </summary>
+    public void SavePending()
+    {
+        if (lastRectChange < 0f)
+            return;
+        lastRectChange = -1f;
+        try
+        {
+            var topLeft = new Vector2(lastRect.X, lastRect.Top);
+            if (savedTopLeft != topLeft)
+            {
+                savedTopLeft = topLeft;
+                SavePosition(topLeft);
+            }
+            if (lastShowList == true && (lastRect.W != appliedSize.x || lastRect.H != appliedSize.y))
+                WriteSize(new Vector2(lastRect.W, lastRect.H));
+        }
+        catch (Exception e)
+        {
+            Utilities.Log("Couldn't save the requests window: " + e.Message, Utilities.LogLevel.Warning);
         }
     }
 
@@ -279,8 +349,8 @@ internal class RequestsWindow : IZeepGUIDrawer
     // left out. Everything is drawn straight into the content area, outside the layout, so the
     // window never scrolls.
     // The next track sits under a "Next" separator and the rest under "Upcoming".
-    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color,
-        Color32 nextColor, Color32 upcomingColor)
+    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, int maxTracks,
+        Color32 color, Color32 nextColor, Color32 upcomingColor)
     {
         if (requests.Count == 0)
             return;
@@ -290,15 +360,19 @@ internal class RequestsWindow : IZeepGUIDrawer
             return;
 
         // Rows: a separator label (isLabel) or a track; index is the track's place in the queue.
-        var rows = new List<(string text, bool isLabel, int index)>(requests.Count + 2);
+        // Only the first maxTracks tracks get a row; the rest go in the "+N more" line.
+        int tracks = Math.Min(requests.Count, Math.Max(1, maxTracks));
+        var rows = new List<(string text, bool isLabel, int index)>(tracks + 2);
         rows.Add(("Next", true, -1));
         rows.Add((requests[0].name, false, 0));
-        if (requests.Count > 1)
+        if (tracks > 1)
             rows.Add(("Upcoming", true, -1));
-        for (int i = 1; i < requests.Count; i++)
+        for (int i = 1; i < tracks; i++)
             rows.Add((requests[i].name, false, i));
+        bool cappedByMax = tracks < requests.Count;
 
-        int shownRows = rows.Count <= fit ? rows.Count : fit - 1;
+        // Room for every row, plus the "+N more" line when some tracks are left out by the maximum.
+        int shownRows = rows.Count + (cappedByMax ? 1 : 0) <= fit ? rows.Count : fit - 1;
         // Don't end on a separator with nothing under it.
         if (shownRows < rows.Count && shownRows > 0 && rows[shownRows - 1].isLabel)
             shownRows--;
