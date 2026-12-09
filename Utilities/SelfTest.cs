@@ -362,7 +362,7 @@ internal static class SelfTest
             $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
         plugin.searchRequestsEnabled.Value = false;
         await AddRequest(SearchOne);
-        Check("search off: text refused as invalid", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "invalid",
+        Check("search off: text refused as link-only", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "linkOnly",
             $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
         plugin.searchRequestsEnabled.Value = true;
         await ClearRequests();
