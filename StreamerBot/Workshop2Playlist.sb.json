@@ -2,8 +2,8 @@
   "meta": {
     "name": "Workshop2Playlist",
     "author": "Kilandor",
-    "version": "1.5.0",
-    "description": "Workshop2Playlist track requests. Requires the Workshop2Playlist mod 1.5.0 or newer.",
+    "version": "1.5.1",
+    "description": "Workshop2Playlist track requests from Twitch and Alt-Stream. Requires the Workshop2Playlist mod 1.5.0 or newer. Alt-Stream needs the Alt-Stream Streamer.bot integration; turn it on in setup.",
     "autoRunAction": null,
     "minimumVersion": null
   },
@@ -72,7 +72,7 @@
         "excludeFromHistory": false,
         "excludeFromPending": false,
         "name": "AddWorkshopItem",
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "alwaysRun": false,
         "randomAction": false,
         "concurrent": false,
@@ -93,6 +93,35 @@
             "saveResultToVariable": false,
             "saveToVariable": null,
             "id": "b5bd258b-31c4-4568-9300-5834f1e8d65e",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "49ae903d-1769-4d67-a4b6-901af4c0d5f2",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": false,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "AddWorkshopItem - AltStream",
+        "group": "Workshop2Playlist - AltStream",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnAltstreamRedeem",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "b2e8b8ce-91b8-4ad6-bdc7-b2e372219ab8",
             "weight": 0.0,
             "type": 99998,
             "parentId": null,

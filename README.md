@@ -10,7 +10,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Request tracks with a Steam Workshop link, a [zeepki.st](https://zeepki.st) link (one track, even from a pack), or by name or author<br />
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks.png)
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks_2.png)
-- Channel point rewards and commands through Streamer.bot, or in-game through Zua
+- Channel point rewards and commands through Streamer.bot (Twitch, and Alt-Stream through its Streamer.bot integration), or in-game through Zua
 - Bad, duplicate and over-limit requests are refunded with a chat message saying why
 - Limits: requests per viewer, tracks per pack (random or in order), max author time, and singles-only rewards. Each reward can have its own limits
 - Queue the next request by key, Stream Deck or Streamer.bot; auto-queue keeps queuing the rest
@@ -33,6 +33,16 @@ The new mod also works with an older import, but re-import to get the new chat r
 6. Go to Servers/Clients > UDP Server, set **Port** to **12334** and turn **Auto Start** on, then press **Start**.
 7. Go to Commands and enable **!w2ptoggle** (also **!toggletrackrequest** and **!ttr**, moderators only). Requests start off when Streamer.bot starts or a stream goes live.
 8. Use **!ttr** to turn requests on and try it out.
+
+## Alt-Stream Setup
+Alt-Stream redeems work through the [Alt-Stream Streamer.bot integration](https://forgejo.bear-den.org/Ixvari/streamer-bot-altstream). It's a separate project, still in beta.
+1. Install the Alt-Stream integration by following its own instructions, then do the **Streamer.bot Setup** above (you can skip the Twitch reward steps if you only stream on Alt-Stream).
+2. On Alt-Stream, create the track request reward and turn its user input on.
+3. Go to Actions, open **AddWorkshopItem - AltStream** (group **Workshop2Playlist - AltStream**), and check it has the trigger **Custom > Altstream > Redemption Received**. If it doesn't, right-click Triggers and add it.
+4. Run **\*\* W2P Setup** again, choose **Platforms** and turn **Alt-Stream** on. Turn **Twitch** off there if you don't use it.
+5. Choose **Add a reward**, then **Alt-Stream**, and type the reward's name exactly as it's named on Alt-Stream. Then answer its limits.
+
+Streamer.bot can't turn Alt-Stream rewards on or off, so while requests are off (**!ttr**), Alt-Stream redeems are refunded with a chat message instead. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
 
 ## Stream Deck Setup
 1. Use the [Elgato Marketplace](https://marketplace.elgato.com/product/streamerbot-5c942a07-4bf6-4207-a2f2-f8599c398f2a) to install the Streamer.bot plugin.

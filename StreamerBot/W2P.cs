@@ -5,10 +5,15 @@
 // public method here. Streamer.bot requires those methods to be `public bool` with no
 // parameters, so everything comes in through the action's arguments.
 //
-// Streamer.bot only relays between Twitch and the mod. The mod decides what happens to a
-// request (finding the link, duplicates, limits, order) and reports back by running the
+// Streamer.bot only relays between the stream platform and the mod. The mod decides what happens
+// to a request (finding the link, duplicates, limits, order) and reports back by running the
 // W2PHandleRedmptionStatus and UpdateTrackQueueCount actions; this code turns that into
-// fulfils, refunds and chat replies.
+// fulfils, refunds and chat replies on the platform the request came from.
+//
+// Platforms: Twitch is built into Streamer.bot. Alt-Stream comes from the separate Alt-Stream
+// Streamer.bot integration (its "Altstream API" action). Its methods are only called by name
+// through CPH.ExecuteMethod, so this code compiles and runs without it installed. Setup turns
+// each platform's actions on or off.
 //
 // Settings live in one persisted global, `w2p_config` (JSON), so re-importing an update never
 // loses them. Run the "** W2P Setup" action's test trigger to change them.
@@ -32,6 +37,22 @@ public class CPHInline
     private const string SetupAction = "** W2P Setup";
     private const string TriggerCategory = "Workshop2Playlist";
     private const int ProtocolVersion = 2;
+
+    // Platforms. Each one's request action is turned on or off by setup (see ApplyPlatforms).
+    private const string Twitch = "twitch";
+    private const string Altstream = "altstream";
+    private static readonly Dictionary<string, string[]> PlatformActions = new Dictionary<string, string[]>
+    {
+        { Twitch, new[] { "AddWorkshopItem" } },
+        { Altstream, new[] { "AddWorkshopItem - AltStream" } },
+    };
+
+    // The Alt-Stream integration's code action, and the prefix of Alt-Stream reward keys in
+    // w2p_config's "rewards" (Twitch rewards are keyed by their plain reward id).
+    private const string AltstreamApi = "Altstream API";
+    private const string AltstreamKeyPrefix = "altstream:";
+    // Request "source" for an Alt-Stream redeem; the mod sends it back with the result.
+    private const string AltstreamRewardSource = "altstreamReward";
 
     // Chat replies, keyed by the reason codes the mod sends. {refund} becomes
     // " You have been refunded." when a channel point redeem was refunded. {query} is what the
@@ -108,7 +129,18 @@ public class CPHInline
         CPH.RegisterCustomTrigger("W2P Request Added", "w2p_request_added", new[] { TriggerCategory });
         CPH.RegisterCustomTrigger("W2P Request Refused", "w2p_request_refused", new[] { TriggerCategory });
         CPH.RegisterCustomTrigger("W2P Queue Count", "w2p_queue_count", new[] { TriggerCategory });
-        SaveConfig(LoadConfig());
+        JObject config = LoadConfig();
+        SaveConfig(config);
+        // Re-importing an update resets every action to the import's on/off state: put the
+        // streamer's platform choice back.
+        try
+        {
+            ApplyPlatforms(config);
+        }
+        catch (Exception e)
+        {
+            CPH.LogWarn("[W2P] Applying the platform settings failed: " + e);
+        }
     }
 
     // ---------------------------------------------------------------- requests
@@ -127,9 +159,81 @@ public class CPHInline
         payload["options"] = RewardOptions(reward);
         // Watch first, so an acknowledgement that comes back straight away isn't missed (and a
         // send that fails is still refunded).
-        WatchRedemption(rewardId, Arg("redemptionId"), FirstNonEmpty(Arg("user"), Arg("userName")));
+        WatchRedemption(Twitch, rewardId, Arg("redemptionId"), FirstNonEmpty(Arg("user"), Arg("userName")));
         SendToMod(payload);
         return true;
+    }
+
+    // Alt-Stream "Redemption Received" (any reward; only W2P rewards are handled). Alt-Stream
+    // can't pick the reward on the trigger, so the reward is found here by its name or id.
+    public bool OnAltstreamRedeem()
+    {
+        JObject config = LoadConfig();
+        string rewardId = Arg("RewardId");
+        string redemptionId = Arg("RedemptionId");
+        string key = AltstreamRewardKey(config, rewardId, Arg("RewardName"));
+        if (key == null)
+            return true;
+        JObject reward = RewardConfig(config, key);
+        // Learn the reward's id, so it's still found after a rename on Alt-Stream.
+        if (rewardId != "" && (string)reward["rewardId"] != rewardId)
+        {
+            reward["rewardId"] = rewardId;
+            SaveConfig(config);
+        }
+
+        string user = FirstNonEmpty(Arg("DisplayName"), Arg("ChannelName"), Arg("Username"));
+        // Alt-Stream rewards can't be turned off from here, so requests that are off are refused.
+        if ((bool?)config["requestsOn"] == false)
+        {
+            bool refunded = redemptionId != "" && AltstreamRedemption(redemptionId, false);
+            if (user != "")
+                Say("offline", new Dictionary<string, string>
+                {
+                    { "user", user },
+                    { "refund", refunded ? " You have been refunded." : "" },
+                }, Altstream);
+            return true;
+        }
+
+        JObject payload = RequestPayload(AltstreamRewardSource, Arg("UserInput"));
+        string authorId = Arg("AuthorId");
+        payload["user"] = new JObject
+        {
+            // Prefixed, so an Alt-Stream id can never count against a Twitch viewer's limit.
+            ["id"] = authorId != "" ? AltstreamKeyPrefix + authorId : "",
+            ["login"] = Arg("ChannelName"),
+            ["name"] = user
+        };
+        payload["rewardId"] = rewardId;
+        payload["redemptionId"] = redemptionId;
+        payload["options"] = RewardOptions(reward);
+        WatchRedemption(Altstream, rewardId, redemptionId, user);
+        SendToMod(payload);
+        return true;
+    }
+
+    // The w2p_config key of the Alt-Stream reward with this id or (case aside) this name.
+    private static string AltstreamRewardKey(JObject config, string rewardId, string rewardName)
+    {
+        string byName = null;
+        foreach (var property in ((JObject)config["rewards"]).Properties())
+        {
+            var reward = property.Value as JObject;
+            if (!IsAltstreamKey(property.Name) || reward == null)
+                continue;
+            if (rewardId != "" && (string)reward["rewardId"] == rewardId)
+                return property.Name;
+            if (byName == null && rewardName != ""
+                && string.Equals(((string)reward["name"] ?? "").Trim(), rewardName.Trim(), StringComparison.OrdinalIgnoreCase))
+                byName = property.Name;
+        }
+        return byName;
+    }
+
+    private static bool IsAltstreamKey(string key)
+    {
+        return key.StartsWith(AltstreamKeyPrefix, StringComparison.Ordinal);
     }
 
     // ---------------------------------------------------------------- no-reply fallback
@@ -145,6 +249,7 @@ public class CPHInline
 
     private class PendingRedeem
     {
+        public string Platform;
         public string RewardId;
         public string User;
         public DateTime Deadline;
@@ -157,16 +262,25 @@ public class CPHInline
     // (A Dictionary, not HashSet: the W2P Core action only references mscorlib and System.)
     private static readonly Dictionary<string, bool> TimedOut = new Dictionary<string, bool>();
 
-    private void WatchRedemption(string rewardId, string redemptionId, string user)
+    // Pending redemptions are keyed by platform and redemption id, as ids from two platforms
+    // could match.
+    private static string PendingKey(string platform, string redemptionId)
     {
-        if (rewardId == "" || redemptionId == "")
-            return;
-        lock (PendingLock)
-            Pending[redemptionId] = new PendingRedeem { RewardId = rewardId, User = user, Deadline = DateTime.UtcNow + AckTimeout };
-        System.Threading.Tasks.Task.Run(() => WaitForReply(redemptionId));
+        return platform + ":" + redemptionId;
     }
 
-    private async System.Threading.Tasks.Task WaitForReply(string redemptionId)
+    private void WatchRedemption(string platform, string rewardId, string redemptionId, string user)
+    {
+        // Alt-Stream refunds only need the redemption id.
+        if ((platform == Twitch && rewardId == "") || redemptionId == "")
+            return;
+        string key = PendingKey(platform, redemptionId);
+        lock (PendingLock)
+            Pending[key] = new PendingRedeem { Platform = platform, RewardId = rewardId, User = user, Deadline = DateTime.UtcNow + AckTimeout };
+        System.Threading.Tasks.Task.Run(() => WaitForReply(key, redemptionId));
+    }
+
+    private async System.Threading.Tasks.Task WaitForReply(string key, string redemptionId)
     {
         while (true)
         {
@@ -174,13 +288,13 @@ public class CPHInline
             PendingRedeem entry;
             lock (PendingLock)
             {
-                if (!Pending.TryGetValue(redemptionId, out entry))
+                if (!Pending.TryGetValue(key, out entry))
                     return; // answered
                 wait = entry.Deadline - DateTime.UtcNow;
                 if (wait <= TimeSpan.Zero)
                 {
-                    Pending.Remove(redemptionId);
-                    TimedOut[redemptionId] = true;
+                    Pending.Remove(key);
+                    TimedOut[key] = true;
                 }
             }
             if (wait > TimeSpan.Zero)
@@ -193,7 +307,9 @@ public class CPHInline
             try
             {
                 CPH.LogWarn("[W2P] No reply from the game for redemption " + redemptionId + "; refunding it");
-                refunded = CPH.TwitchRedemptionCancel(entry.RewardId, redemptionId);
+                refunded = entry.Platform == Altstream
+                    ? AltstreamRedemption(redemptionId, false)
+                    : CPH.TwitchRedemptionCancel(entry.RewardId, redemptionId);
             }
             catch (Exception e)
             {
@@ -204,7 +320,7 @@ public class CPHInline
                 // Leave it to a late answer from the mod (if one comes) to fulfil or refund it.
                 CPH.LogWarn("[W2P] Couldn't refund redemption " + redemptionId + "; a late reply from the game will still settle it");
                 lock (PendingLock)
-                    TimedOut.Remove(redemptionId);
+                    TimedOut.Remove(key);
                 return;
             }
 
@@ -215,12 +331,13 @@ public class CPHInline
                     {
                         { "user", entry.User },
                         { "refund", " You have been refunded." },
-                    });
+                    }, entry.Platform);
                 CPH.TriggerCodeEvent("w2p_request_refused", new Dictionary<string, object>
                 {
                     { "w2pUser", entry.User },
                     { "w2pReason", "noResponse" },
-                    { "w2pSource", "reward" },
+                    { "w2pSource", entry.Platform == Altstream ? AltstreamRewardSource : "reward" },
+                    { "w2pPlatform", entry.Platform },
                     { "w2pRefunded", true },
                     { "w2pTrackName", "" },
                     { "w2pAuthor", "" },
@@ -241,23 +358,23 @@ public class CPHInline
     }
 
     // The mod got the request: give it time to finish.
-    private static void Acknowledged(string redemptionId)
+    private static void Acknowledged(string key)
     {
         lock (PendingLock)
         {
             PendingRedeem entry;
-            if (Pending.TryGetValue(redemptionId, out entry))
+            if (Pending.TryGetValue(key, out entry))
                 entry.Deadline = DateTime.UtcNow + ResultTimeout;
         }
     }
 
     // The mod sent the result. False if the redemption was already refunded for no reply.
-    private static bool Answered(string redemptionId)
+    private static bool Answered(string key)
     {
         lock (PendingLock)
         {
-            Pending.Remove(redemptionId);
-            return !TimedOut.Remove(redemptionId);
+            Pending.Remove(key);
+            return !TimedOut.Remove(key);
         }
     }
 
@@ -319,26 +436,34 @@ public class CPHInline
         string redemptionId = Arg("redemptionId");
         string source = Arg("source");
         bool added = ArgBool("status");
+        string platform = SourcePlatform(source);
+        string pendingKey = PendingKey(platform, redemptionId);
 
         // v2 mods acknowledge a request as soon as it arrives; the result follows later.
         if (ArgBool("ack"))
         {
-            Acknowledged(redemptionId);
+            Acknowledged(pendingKey);
             return true;
         }
 
         // Mods before protocol v2 don't send a source; they only report reward redemptions.
-        bool isRedeem = source == "reward" || (source == "" && rewardId != "" && redemptionId != "");
+        bool isRedeem = source == "reward" || source == AltstreamRewardSource
+                        || (source == "" && rewardId != "" && redemptionId != "");
 
         // Already refunded because the game took too long: don't fulfil, cancel or announce it now.
-        if (isRedeem && redemptionId != "" && !Answered(redemptionId))
+        if (isRedeem && redemptionId != "" && !Answered(pendingKey))
         {
             CPH.LogWarn("[W2P] Late reply for redemption " + redemptionId + " (already refunded); added=" + added);
             return true;
         }
 
         bool refunded = false;
-        if (isRedeem && rewardId != "" && redemptionId != "")
+        if (isRedeem && platform == Altstream && redemptionId != "")
+        {
+            bool done = AltstreamRedemption(redemptionId, added);
+            refunded = !added && done;
+        }
+        else if (isRedeem && rewardId != "" && redemptionId != "")
         {
             if (added)
                 CPH.TwitchRedemptionFulfill(rewardId, redemptionId);
@@ -373,7 +498,7 @@ public class CPHInline
                 { "authorTime", Arg("authorTimeText") },
                 { "maxAuthorTime", Arg("maxAuthorTimeText") },
                 { "refund", refunded ? " You have been refunded." : "" },
-            });
+            }, platform);
         }
 
         CPH.TriggerCodeEvent(added ? "w2p_request_added" : "w2p_request_refused", new Dictionary<string, object>
@@ -381,6 +506,7 @@ public class CPHInline
             { "w2pUser", user },
             { "w2pReason", reason },
             { "w2pSource", source },
+            { "w2pPlatform", platform },
             { "w2pRefunded", refunded },
             { "w2pTrackName", Arg("trackName") },
             { "w2pAuthor", Arg("author") },
@@ -453,6 +579,7 @@ public class CPHInline
 
     public bool RewardsOn()
     {
+        SetRequestsOn(true);
         Say("requestsOn", null);
         ReportRewardFailures(SetRewards(true), true);
         return true;
@@ -460,18 +587,32 @@ public class CPHInline
 
     public bool RewardsOff()
     {
+        SetRequestsOn(false);
         Say("requestsOff", null);
         ReportRewardFailures(SetRewards(false), false);
         return true;
     }
 
     // Any W2P reward currently usable means requests are on, so toggling turns them all off.
+    // Alt-Stream rewards can't be checked from here, so for them the last on/off counts.
     public bool RewardsToggle()
     {
-        bool anyOn = RequestsAreOn(LoadConfig(), null);
+        JObject config = LoadConfig();
+        bool anyOn = (PlatformOn(config, Twitch) && RequestsAreOn(config, null))
+                     || (PlatformOn(config, Altstream) && (bool?)config["requestsOn"] == true);
+        SetRequestsOn(!anyOn);
         Say(anyOn ? "requestsOff" : "requestsOn", null);
         ReportRewardFailures(SetRewards(!anyOn), !anyOn);
         return true;
+    }
+
+    // Whether requests are on, for Alt-Stream rewards: they can't be turned off from here, so
+    // their redeems are refused while this is off.
+    private void SetRequestsOn(bool on)
+    {
+        JObject config = LoadConfig();
+        config["requestsOn"] = on;
+        SaveConfig(config);
     }
 
     // Requests are on when any W2P reward (other than skipRewardId) is usable right now.
@@ -488,22 +629,26 @@ public class CPHInline
     // Streamer.bot start and stream online: requests start off. Failures are only logged.
     public bool OnStartup()
     {
+        SetRequestsOn(false);
         SetRewards(false);
         return true;
     }
 
-    // Turns every W2P reward on or off; returns one line per reward that didn't change.
+    // Turns every W2P Twitch reward on or off; returns one line per reward that didn't change.
+    // (Alt-Stream rewards aren't changed: see SetRequestsOn.)
     private List<string> SetRewards(bool on)
     {
         JObject config = LoadConfig();
+        var failures = new List<string>();
+        if (!PlatformOn(config, Twitch))
+            return failures;
         bool pause = (string)config["rewardMethod"] == "pause";
         // A reward setup is still asking the limits for stays closed until they're all answered.
         JObject setup = SetupState();
         string configuring = on && (bool?)setup["matchWhenDone"] == true ? (string)setup["rewardId"] : null;
-        var failures = new List<string>();
         foreach (var property in ((JObject)config["rewards"]).Properties())
         {
-            if (property.Name == configuring)
+            if (property.Name == configuring || IsAltstreamKey(property.Name))
                 continue;
             string problem = SetRewardState(property.Name, on, pause);
             if (problem != null)
@@ -520,7 +665,7 @@ public class CPHInline
         {
             { "state", on ? "on" : "off" },
             { "details", string.Join("; ", failures) },
-        });
+        }, Twitch);
     }
 
     private Streamer.bot.Plugin.Interface.TwitchReward FindReward(string rewardId)
@@ -636,7 +781,7 @@ public class CPHInline
                 var list = new JArray();
                 var lines = new StringBuilder(step == "edit"
                     ? "Which reward's settings do you want to change (number)?\n\n"
-                    : "Which reward should stop taking track requests (number)? It will be disabled on Twitch.\n\n");
+                    : "Which reward should stop taking track requests (number)? A Twitch reward is also disabled on Twitch.\n\n");
                 foreach (var property in ((JObject)config["rewards"]).Properties())
                 {
                     list.Add(property.Name);
@@ -662,6 +807,31 @@ public class CPHInline
                 answer = SettingText(setting, reward[setting.Key]);
                 break;
             }
+            case "addPlatform":
+                prompt = "Which platform is the reward on (number)?\n\n1. Twitch\n2. Alt-Stream\n\nType 0 to go back.";
+                break;
+            case "addAltstream":
+                prompt = "Type the name of the Alt-Stream reward to use for track requests, exactly as it's "
+                         + "named on Alt-Stream. Turn on its user input there, so viewers can type a link or name.\n\n"
+                         + "Alt-Stream rewards can't be turned on or off from Streamer.bot: while requests are off, "
+                         + "their redeems are refunded.\n\nType 0 to go back.";
+                break;
+            case "platforms":
+            {
+                string notice = (string)state["notice"];
+                state.Remove("notice");
+                var lines = new StringBuilder();
+                if (!string.IsNullOrEmpty(notice))
+                    lines.Append(notice).Append("\n\n");
+                lines.Append("Platforms that take track requests. Type a number to turn it on or off.\n\n");
+                lines.Append("1. Twitch: ").Append(PlatformOn(config, Twitch) ? "on" : "off").Append("\n");
+                lines.Append("2. Alt-Stream: ").Append(PlatformOn(config, Altstream) ? "on" : "off");
+                if (!AltstreamInstalled())
+                    lines.Append("  [Alt-Stream integration not found: install it first]");
+                lines.Append("\n\nType 0 to go back.");
+                prompt = lines.ToString();
+                break;
+            }
             case "button":
                 prompt = "Stream Deck button id that shows the number of waiting requests.\n\n"
                          + "Type none to not update a Stream Deck button.\nType 0 to go back without changing it.";
@@ -681,13 +851,16 @@ public class CPHInline
                     lines.Append("  none yet\n");
                 foreach (var property in rewards.Properties())
                     lines.Append("  ").Append(RewardTitle(property.Name, (JObject)property.Value)).Append(SettingsSummary((JObject)property.Value)).Append("\n");
-                lines.Append("When requests are off, rewards are: ").Append((string)config["rewardMethod"] == "pause" ? "paused" : "disabled").Append("\n\n");
+                lines.Append("When requests are off, Twitch rewards are: ").Append((string)config["rewardMethod"] == "pause" ? "paused" : "disabled").Append("\n");
+                lines.Append("Platforms: Twitch ").Append(PlatformOn(config, Twitch) ? "on" : "off")
+                     .Append(", Alt-Stream ").Append(PlatformOn(config, Altstream) ? "on" : "off").Append("\n\n");
                 lines.Append("1. Add a reward\n");
                 lines.Append("2. Change a reward's settings\n");
                 lines.Append("3. Remove a reward\n");
-                lines.Append("4. Switch to ").Append((string)config["rewardMethod"] == "pause" ? "disabling" : "pausing").Append(" rewards when requests are off\n");
+                lines.Append("4. Switch to ").Append((string)config["rewardMethod"] == "pause" ? "disabling" : "pausing").Append(" Twitch rewards when requests are off\n");
                 lines.Append("5. Stream Deck queue count button\n");
-                lines.Append("6. Done\n\nType a number. Cancel also closes setup.");
+                lines.Append("6. Platforms (Twitch, Alt-Stream)\n");
+                lines.Append("7. Done\n\nType a number. Cancel also closes setup.");
                 prompt = lines.ToString();
                 break;
             }
@@ -742,7 +915,20 @@ public class CPHInline
             case "menu":
                 switch (input)
                 {
-                    case "1": next = "add"; break;
+                    case "1":
+                    {
+                        bool twitch = PlatformOn(config, Twitch);
+                        bool altstream = PlatformOn(config, Altstream);
+                        if (twitch && altstream)
+                            next = "addPlatform";
+                        else if (altstream)
+                            next = "addAltstream";
+                        else if (twitch)
+                            next = "add";
+                        else
+                            state["notice"] = "Turn on a platform first (6).";
+                        break;
+                    }
                     case "2": next = "edit"; break;
                     case "3": next = "remove"; break;
                     case "4":
@@ -750,12 +936,59 @@ public class CPHInline
                         SaveConfig(config);
                         break;
                     case "5": next = "button"; break;
-                    case "6":
+                    case "6": next = "platforms"; break;
+                    case "7":
                     case "":
                         EndSetup("Setup finished.");
                         return true;
                 }
                 break;
+            case "addPlatform":
+                next = input == "1" ? "add" : input == "2" ? "addAltstream" : "addPlatform";
+                break;
+            case "addAltstream":
+            {
+                string name = input.Trim();
+                string key = AltstreamKeyPrefix + name.ToLowerInvariant();
+                var rewards = (JObject)config["rewards"];
+                if (name == "")
+                {
+                    next = "addAltstream";
+                    break;
+                }
+                if (AltstreamRewardKey(config, "", name) != null)
+                {
+                    state["notice"] = name + " is already set up.";
+                    break;
+                }
+                rewards[key] = new JObject { ["name"] = name };
+                SaveConfig(config);
+                state["rewardId"] = key;
+                state["setting"] = 0;
+                next = RewardSettings.Length > 0 ? "setting" : "menu";
+                state["notice"] = "Added " + RewardTitle(key, RewardConfig(config, key)) + ".";
+                break;
+            }
+            case "platforms":
+            {
+                string platform = input == "1" ? Twitch : input == "2" ? Altstream : null;
+                next = "platforms";
+                if (platform == null)
+                    break;
+                bool on = !PlatformOn(config, platform);
+                if (on && platform == Altstream && !AltstreamInstalled())
+                {
+                    state["notice"] = "The Alt-Stream integration isn't installed (no \"" + AltstreamApi + "\" action), so Alt-Stream stays off.";
+                    break;
+                }
+                config["platforms"][platform] = on;
+                SaveConfig(config);
+                ApplyPlatforms(config);
+                if (on && platform == Altstream)
+                    state["notice"] = "Alt-Stream is on. Check the \"" + PlatformActions[Altstream][0] + "\" action has the trigger "
+                                      + "Custom > Altstream > Redemption Received, and add your Alt-Stream reward with 1 in the menu.";
+                break;
+            }
             case "add":
             case "edit":
             case "remove":
@@ -764,6 +997,16 @@ public class CPHInline
                 if (rewardId == null)
                     break;
                 var rewards = (JObject)config["rewards"];
+                if (step == "remove" && IsAltstreamKey(rewardId))
+                {
+                    // Alt-Stream rewards can't be turned off from here.
+                    string title = RewardTitle(rewardId, RewardConfig(config, rewardId));
+                    rewards.Remove(rewardId);
+                    SaveConfig(config);
+                    state["notice"] = "Removed " + title + ". Turn it off or delete it on Alt-Stream: its redeems "
+                                      + "are no longer handled here.";
+                    break;
+                }
                 if (step == "remove")
                 {
                     // Disable the reward on Twitch first, so it's gone from the channel: otherwise
@@ -1003,11 +1246,15 @@ public class CPHInline
 
     private string RewardTitle(string rewardId, JObject reward)
     {
+        if (IsAltstreamKey(rewardId))
+            return FirstNonEmpty((string)reward?["name"], rewardId.Substring(AltstreamKeyPrefix.Length)) + " (Alt-Stream)";
         return FirstNonEmpty((string)reward?["name"], LiveRewardTitle(rewardId), rewardId);
     }
 
     private string LiveRewardTitle(string rewardId)
     {
+        if (IsAltstreamKey(rewardId))
+            return "";
         foreach (var reward in CPH.TwitchGetRewards())
             if (reward.Id == rewardId)
                 return reward.Title;
@@ -1020,7 +1267,10 @@ public class CPHInline
     //   "version": 2,
     //   "rewardMethod": "pause" | "disable",
     //   "rewards": { "<reward id>": { "name": "...", "randomPack": true, "allowPacks": false,
-    //                                 "maxTracks": 3, "maxAuthorTimeSec": 90 } },
+    //                                 "maxTracks": 3, "maxAuthorTimeSec": 90 },
+    //                "altstream:<name>": { "name": "...", "rewardId": "<learned on first redeem>", ... } },
+    //   "platforms": { "twitch": true, "altstream": false },
+    //   "requestsOn": false,
     //   "messages": { "<message key>": "custom text" },
     //   "streamDeckButton": "<button id>",
     //   "modPort": 12333
@@ -1048,6 +1298,10 @@ public class CPHInline
         if (config["rewardMethod"] == null) config["rewardMethod"] = "disable";
         if (!(config["rewards"] is JObject)) config["rewards"] = new JObject();
         if (!(config["messages"] is JObject)) config["messages"] = new JObject();
+        if (!(config["platforms"] is JObject)) config["platforms"] = new JObject();
+        if (config["platforms"][Twitch] == null) config["platforms"][Twitch] = true;
+        if (config["platforms"][Altstream] == null) config["platforms"][Altstream] = false;
+        if (config["requestsOn"] == null) config["requestsOn"] = false;
         if (config["streamDeckButton"] == null) config["streamDeckButton"] = "3EVAPAWvhyYBBQ8VISPAg";
         if (config["modPort"] == null) config["modPort"] = 12333;
         return config;
@@ -1109,7 +1363,9 @@ public class CPHInline
         return string.Join("; ", kept);
     }
 
-    private void Say(string key, Dictionary<string, string> values)
+    // Sends a chat message to one platform's chat, or with platform null (an announcement) to
+    // every platform that's turned on.
+    private void Say(string key, Dictionary<string, string> values, string platform = null)
     {
         JObject config = LoadConfig();
         string text = (string)config["messages"][key];
@@ -1118,7 +1374,83 @@ public class CPHInline
         if (values != null)
             foreach (var pair in values)
                 text = text.Replace("{" + pair.Key + "}", pair.Value);
-        CPH.SendMessage(text, true, true);
+        if (platform == null || platform == Twitch)
+        {
+            if (platform == Twitch || PlatformOn(config, Twitch))
+                CPH.SendMessage(text, true, true);
+        }
+        if (platform == Altstream || (platform == null && PlatformOn(config, Altstream)))
+            AltstreamCall("SendChatMessage", new Dictionary<string, object> { { "Message", text }, { "ReplyTo", "" } });
+    }
+
+    // ---------------------------------------------------------------- platforms
+
+    // Which platform a request came from, by the "source" the mod sends back.
+    private static string SourcePlatform(string source)
+    {
+        return source == AltstreamRewardSource ? Altstream : Twitch;
+    }
+
+    private static bool PlatformOn(JObject config, string platform)
+    {
+        return (bool?)config["platforms"]?[platform] == true;
+    }
+
+    private bool AltstreamInstalled()
+    {
+        return CPH.ActionExists(AltstreamApi);
+    }
+
+    // Turns each platform's request action on or off to match w2p_config.
+    private void ApplyPlatforms(JObject config)
+    {
+        foreach (var pair in PlatformActions)
+        {
+            bool on = PlatformOn(config, pair.Key);
+            foreach (string action in pair.Value)
+            {
+                if (!CPH.ActionExists(action))
+                    continue;
+                if (on)
+                    CPH.EnableAction(action);
+                else
+                    CPH.DisableAction(action);
+            }
+        }
+    }
+
+    // Fulfils (or refunds) an Alt-Stream redemption. True if the Alt-Stream integration ran it.
+    private bool AltstreamRedemption(string redemptionId, bool fulfil)
+    {
+        return AltstreamCall(fulfil ? "RewardFulfill" : "RewardRefund",
+            new Dictionary<string, object> { { "RedemptionId", redemptionId } });
+    }
+
+    private static readonly object AltstreamLock = new object();
+
+    // Runs one of the Alt-Stream integration's methods. They read their input from the action's
+    // arguments, so those are set first (one call at a time, so calls can't mix them up).
+    private bool AltstreamCall(string method, Dictionary<string, object> arguments)
+    {
+        try
+        {
+            if (!AltstreamInstalled())
+            {
+                CPH.LogWarn("[W2P] Alt-Stream: the \"" + AltstreamApi + "\" action is missing, so " + method + " wasn't run. Is the Alt-Stream integration installed?");
+                return false;
+            }
+            lock (AltstreamLock)
+            {
+                foreach (var pair in arguments)
+                    CPH.SetArgument(pair.Key, pair.Value);
+                return CPH.ExecuteMethod(AltstreamApi, method);
+            }
+        }
+        catch (Exception e)
+        {
+            CPH.LogWarn("[W2P] Alt-Stream " + method + " failed: " + e);
+            return false;
+        }
     }
 
     private bool HasArg(string name)
