@@ -50,6 +50,8 @@ public class CPHInline
         { "tooShort", "@{user} {searched} is too short to search for. Use at least 3 characters of a track name, or a link.{refund}" },
         { "notFound", "@{user} Couldn't find {searched}{id}.{refund}" },
         { "ambiguous", "@{user} {matches} tracks match {searched}, e.g. {examples}. Please be more specific: add \"by <author>\" or use a zeepki.st link.{refund}" },
+        { "tooLong", "@{user} That track's author time is {authorTime}, longer than this reward allows ({maxAuthorTime}).{refund}" },
+        { "packNotAllowed", "@{user} This reward only takes single tracks, and that link is a pack of {count}. To request one track from it, use its zeepki.st link or its name.{refund}" },
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
         { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a Steam Workshop or zeepki.st link, or a track name." },
         { "requestsOff", "Track requests are now disabled." },
@@ -62,16 +64,36 @@ public class CPHInline
     {
         public string Key;
         public string Question;
-        public string Kind; // "bool"
+        public string Kind; // "bool", "count" (a whole number, 1 or more) or "time" (seconds, "none" = no limit)
     }
 
     private static readonly RewardSetting[] RewardSettings =
     {
         new RewardSetting
         {
+            Key = "allowPacks",
+            Question = "Allow Steam links to packs? With no, this reward only takes single tracks "
+                       + "(a track from a pack can still be requested by its zeepki.st link or by name).",
+            Kind = "bool"
+        },
+        new RewardSetting
+        {
+            Key = "maxTracks",
+            Question = "Most tracks to add from one pack?",
+            Kind = "count"
+        },
+        new RewardSetting
+        {
             Key = "randomPack",
             Question = "When a pack has more tracks than the limit, pick them at random?",
             Kind = "bool"
+        },
+        new RewardSetting
+        {
+            Key = "maxAuthorTimeSec",
+            Question = "Longest author time allowed, in seconds or m:ss (e.g. 90 or 1:30)? "
+                       + "Longer tracks are refused, or left out of a pack. Type none for no limit.",
+            Kind = "time"
         },
     };
 
@@ -348,6 +370,8 @@ public class CPHInline
                 { "searched", query != "" ? "\"" + query + "\"" : "that track" },
                 { "matches", FirstNonEmpty(Arg("matches"), "Several") },
                 { "examples", ShortExamples(Arg("examples")) },
+                { "authorTime", Arg("authorTimeText") },
+                { "maxAuthorTime", Arg("maxAuthorTimeText") },
                 { "refund", refunded ? " You have been refunded." : "" },
             });
         }
@@ -444,19 +468,21 @@ public class CPHInline
     // Any W2P reward currently usable means requests are on, so toggling turns them all off.
     public bool RewardsToggle()
     {
-        JObject config = LoadConfig();
-        bool anyOn = false;
-        foreach (var reward in CPH.TwitchGetRewards())
-        {
-            if (RewardConfig(config, reward.Id) != null && reward.Enabled && !reward.Paused)
-            {
-                anyOn = true;
-                break;
-            }
-        }
+        bool anyOn = RequestsAreOn(LoadConfig(), null);
         Say(anyOn ? "requestsOff" : "requestsOn", null);
         ReportRewardFailures(SetRewards(!anyOn), !anyOn);
         return true;
+    }
+
+    // Requests are on when any W2P reward (other than skipRewardId) is usable right now.
+    private bool RequestsAreOn(JObject config, string skipRewardId)
+    {
+        foreach (var reward in CPH.TwitchGetRewards())
+        {
+            if (reward.Id != skipRewardId && RewardConfig(config, reward.Id) != null && reward.Enabled && !reward.Paused)
+                return true;
+        }
+        return false;
     }
 
     // Streamer.bot start and stream online: requests start off. Failures are only logged.
@@ -471,9 +497,14 @@ public class CPHInline
     {
         JObject config = LoadConfig();
         bool pause = (string)config["rewardMethod"] == "pause";
+        // A reward setup is still asking the limits for stays closed until they're all answered.
+        JObject setup = SetupState();
+        string configuring = on && (bool?)setup["matchWhenDone"] == true ? (string)setup["rewardId"] : null;
         var failures = new List<string>();
         foreach (var property in ((JObject)config["rewards"]).Properties())
         {
+            if (property.Name == configuring)
+                continue;
             string problem = SetRewardState(property.Name, on, pause);
             if (problem != null)
                 failures.Add(RewardTitle(property.Name, (JObject)property.Value) + " (" + problem + ")");
@@ -623,11 +654,12 @@ public class CPHInline
                 string rewardId = (string)state["rewardId"];
                 JObject reward = RewardConfig(config, rewardId) ?? new JObject();
                 RewardSetting setting = RewardSettings[(int)state["setting"]];
-                JToken current = reward[setting.Key];
-                bool isSet = current != null && current.Type != JTokenType.Null;
                 title = "W2P setup: " + RewardTitle(rewardId, reward);
-                prompt = setting.Question + "\n\nyes / no / default (use the mod's setting)\nType 0 to go back without changing it.";
-                answer = !isSet ? "default" : ((bool)current ? "yes" : "no");
+                string choices = setting.Kind == "bool" ? "yes / no"
+                    : setting.Kind == "count" ? "a number"
+                    : "seconds, m:ss or none";
+                prompt = setting.Question + "\n\n" + choices + " / default (use the mod's setting)\nType 0 to go back without changing it.";
+                answer = SettingText(setting, reward[setting.Key]);
                 break;
             }
             case "button":
@@ -760,14 +792,25 @@ public class CPHInline
                                       + "Streamer.bot if you don't need it anymore.";
                     break;
                 }
-                if (step == "add")
-                {
-                    rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
-                    SaveConfig(config);
-                }
                 state["rewardId"] = rewardId;
                 state["setting"] = 0;
                 next = RewardSettings.Length > 0 ? "setting" : "menu";
+                if (step == "add")
+                {
+                    // Keep the new reward closed while its settings are asked, so nobody redeems it
+                    // without its limits; it opens (if requests are on) once they're answered.
+                    bool pause = (string)config["rewardMethod"] == "pause";
+                    rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
+                    SaveConfig(config);
+                    string problem = SetRewardState(rewardId, false, pause);
+                    if (problem != null)
+                        state["notice"] = "Added " + RewardTitle(rewardId, RewardConfig(config, rewardId)) + ", but couldn't turn it "
+                                          + (pause ? "paused" : "off") + " while setting it up (" + problem + ").";
+                    if (next == "menu")
+                        MatchOtherRewards(config, rewardId, state);
+                    else
+                        state["matchWhenDone"] = true;
+                }
                 break;
             }
             case "setting":
@@ -777,7 +820,7 @@ public class CPHInline
                 if (reward != null)
                 {
                     RewardSetting setting = RewardSettings[index];
-                    bool? value = ParseYesNo(input);
+                    JToken value = ParseSetting(setting, input);
                     if (value == null && !IsDefault(input))
                     {
                         next = "setting"; // not understood: ask again
@@ -786,13 +829,18 @@ public class CPHInline
                     if (value == null)
                         reward.Remove(setting.Key);
                     else
-                        reward[setting.Key] = value.Value;
+                        reward[setting.Key] = value;
                     SaveConfig(config);
                 }
                 if (reward != null && index + 1 < RewardSettings.Length)
                 {
                     state["setting"] = index + 1;
                     next = "setting";
+                }
+                else if (reward != null && (bool?)state["matchWhenDone"] == true)
+                {
+                    state.Remove("matchWhenDone");
+                    MatchOtherRewards(config, (string)state["rewardId"], state);
                 }
                 break;
             }
@@ -807,6 +855,18 @@ public class CPHInline
         CPH.SetGlobalVar(SetupContinueVar, true, false);
         CPH.RunAction(SetupAction, false);
         return true;
+    }
+
+    // A newly added reward, once its settings are saved: on if requests are on (any other W2P
+    // reward is usable), otherwise left paused or disabled like the rest.
+    private void MatchOtherRewards(JObject config, string rewardId, JObject state)
+    {
+        if (!RequestsAreOn(config, rewardId))
+            return;
+        string problem = SetRewardState(rewardId, true, (string)config["rewardMethod"] == "pause");
+        if (problem != null)
+            state["notice"] = "Couldn't turn " + RewardTitle(rewardId, RewardConfig(config, rewardId))
+                              + " on to match the other rewards (" + problem + "). Use !ttr to turn requests off and on again.";
     }
 
     private void EndSetup(string message)
@@ -867,6 +927,62 @@ public class CPHInline
         }
     }
 
+    // The answer for a setting as a value to save, or null if it isn't one.
+    private static JToken ParseSetting(RewardSetting setting, string input)
+    {
+        if (setting.Kind == "bool")
+        {
+            bool? yes = ParseYesNo(input);
+            return yes == null ? null : new JValue(yes.Value);
+        }
+        if (setting.Kind == "count")
+        {
+            int count;
+            return int.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out count) && count >= 1 && count <= 100
+                ? new JValue(count)
+                : null;
+        }
+        // "time": seconds or m:ss, or none (no limit; overrides a limit set in the mod).
+        string text = input.Trim().ToLowerInvariant();
+        if (text == "none" || text == "no")
+            return new JValue(0);
+        int minutes = 0;
+        int colon = text.IndexOf(':');
+        if (colon >= 0)
+        {
+            if (!int.TryParse(text.Substring(0, colon), NumberStyles.None, CultureInfo.InvariantCulture, out minutes))
+                return null;
+            text = text.Substring(colon + 1);
+        }
+        double seconds;
+        if (!double.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out seconds)
+            || (colon >= 0 && seconds >= 60))
+            return null;
+        double total = minutes * 60 + seconds;
+        return total > 0 && total <= 3600 ? new JValue(total) : null;
+    }
+
+    // A saved setting as setup shows it (and offers it as the answer).
+    private static string SettingText(RewardSetting setting, JToken value)
+    {
+        if (value == null || value.Type == JTokenType.Null)
+            return "default";
+        if (setting.Kind == "bool")
+            return (bool)value ? "yes" : "no";
+        if (setting.Kind == "time")
+        {
+            double seconds = (double)value;
+            if (seconds <= 0)
+                return "none";
+            int minutes = (int)(seconds / 60);
+            double rest = seconds - minutes * 60;
+            return minutes > 0
+                ? minutes + ":" + rest.ToString("00.###", CultureInfo.InvariantCulture)
+                : rest.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+        return value.ToString();
+    }
+
     private static bool IsDefault(string input)
     {
         string value = input.ToLowerInvariant();
@@ -880,7 +996,7 @@ public class CPHInline
         {
             JToken value = reward[setting.Key];
             if (value != null && value.Type != JTokenType.Null)
-                parts.Add(setting.Key + "=" + value.ToString().ToLowerInvariant());
+                parts.Add(setting.Key + "=" + SettingText(setting, value));
         }
         return parts.Count == 0 ? "" : " (" + string.Join(", ", parts) + ")";
     }
@@ -903,7 +1019,8 @@ public class CPHInline
     // {
     //   "version": 2,
     //   "rewardMethod": "pause" | "disable",
-    //   "rewards": { "<reward id>": { "name": "...", "randomPack": true } },
+    //   "rewards": { "<reward id>": { "name": "...", "randomPack": true, "allowPacks": false,
+    //                                 "maxTracks": 3, "maxAuthorTimeSec": 90 } },
     //   "messages": { "<message key>": "custom text" },
     //   "streamDeckButton": "<button id>",
     //   "modPort": 12333
