@@ -20,14 +20,14 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Every command can be bound to a key in the mod settings
 
 ## Updating
-Re-import **[Workshop2Playlist.sb](Examples/Workshop2Playlist.sb)** and let it replace the existing actions. Your settings are kept. The import disables the commands, so enable the ones you use again.
+Re-import **[Workshop2Playlist.sb](Examples/Workshop2Playlist.sb)** and let it replace the existing actions. Your settings are kept. When it asks to run an action afterwards, you can say no (or yes to look over your settings). The import disables the commands, so enable the ones you use again.
 
 The new mod also works with an older import, but re-import to get the new chat replies and per-reward limits.
 
 ## Streamer.bot Setup
-1. Import **[Workshop2Playlist.sb](Examples/Workshop2Playlist.sb)** from the examples folder. This adds the actions and commands.
+1. Import **[Workshop2Playlist.sb](Examples/Workshop2Playlist.sb)** from the examples folder. This adds the actions and commands. When it asks to run an action, choose yes to open setup right away if your reward already exists (step 4), or no to do it after step 2.
 2. Go to Platforms > Twitch > **Channel Point Rewards** and create the track request reward there (right-click > **Add**). Turn **User Input Required** on and leave **Redemption Skips Queue** off. Make it in Streamer.bot, not on the Twitch dashboard, or refunds won't work.
-3. Go to Actions, click **\*\* W2P Setup**, then right-click its **Test** trigger and choose **Test Trigger**.
+3. To open setup at any time, go to Actions, click **\*\* W2P Setup**, then right-click its **Test** trigger and choose **Test Trigger**.
 4. Choose **Add a reward**, pick your reward, and answer its limits (or keep the defaults to use the mod's settings). You can add more than one reward, each with its own limits.
 5. In the same menu, choose whether rewards are **paused** or **disabled** while requests are off, and which Stream Deck button shows the request count. Choose **Done** when finished.
 6. Go to Servers/Clients > UDP Server, set **Port** to **12334** and turn **Auto Start** on, then press **Start**.

@@ -4,7 +4,7 @@
     "author": "Kilandor",
     "version": "1.5.1",
     "description": "Workshop2Playlist track requests from Twitch and Alt-Stream. Requires the Workshop2Playlist mod 1.5.0 or newer. Alt-Stream needs the Alt-Stream Streamer.bot integration; turn it on in setup.",
-    "autoRunAction": null,
+    "autoRunAction": "756f037e-b83e-4b14-95bd-8064e89faec2",
     "minimumVersion": null
   },
   "data": {
