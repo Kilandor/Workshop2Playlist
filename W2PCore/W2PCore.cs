@@ -765,7 +765,8 @@ public partial class W2PCore
     // The server rejects playlist changes that come too close together ("Tried to change playlist
     // again too fast"), which silently drops the change. Space W2P's next-level changes out from
     // the last playlist change; if one is waiting, the latest choice is what gets sent.
-    private const float PlaylistChangeGapSeconds = 3f;
+    // The server's limit is 3s; the extra half second covers lag between the client and the server.
+    private const float PlaylistChangeGapSeconds = 3.5f;
     private static float lastPlaylistChangeTime = -100f;
     // Seconds since startup, readable from any thread (a playlist send may not be on the main one).
     private static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
