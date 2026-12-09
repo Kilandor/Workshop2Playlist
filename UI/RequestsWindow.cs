@@ -156,7 +156,7 @@ internal class RequestsWindow : IZeepGUIDrawer
                         state.Title = pausedPrefix + IconSpace(gui);
                     }
                     else
-                        state.Title = $"{Title} - {requests.Count}";
+                        state.Title = TitleText(requests.Count);
                     UpdateSize(gui, ref state, showList);
                     if (showList)
                         DrawList(gui, ImWindow.GetContentRect(gui, in state), requests,
@@ -404,11 +404,11 @@ internal class RequestsWindow : IZeepGUIDrawer
         int tracks = Math.Min(requests.Count, Math.Max(1, maxTracks));
         var rows = new List<(string text, bool isLabel, int index)>(tracks + 2);
         rows.Add(("Next", true, -1));
-        rows.Add((requests[0].name, false, 0));
+        rows.Add((LineText(requests[0]), false, 0));
         if (tracks > 1)
             rows.Add(("Upcoming", true, -1));
         for (int i = 1; i < tracks; i++)
-            rows.Add((requests[i].name, false, i));
+            rows.Add((LineText(requests[i]), false, i));
         bool cappedByMax = tracks < requests.Count;
 
         // Room for every row, plus the "+N more" line when some tracks are left out by the maximum.
@@ -447,6 +447,18 @@ internal class RequestsWindow : IZeepGUIDrawer
 
         if (shownTracks < requests.Count)
             gui.Text($"+{requests.Count - shownTracks} more", color, Row(content, shownRows, rowHeight), false, ImTextOverflow.Ellipsis);
+    }
+
+    // The title with the count, e.g. "Track Requests - 2" (while paused a red icon is drawn after it).
+    internal static string TitleText(int count)
+    {
+        return $"{Title} - {count}";
+    }
+
+    // One list line: the track name.
+    internal static string LineText(RequestQueue request)
+    {
+        return request.name;
     }
 
     private static ImRect Row(ImRect content, int index, float rowHeight)

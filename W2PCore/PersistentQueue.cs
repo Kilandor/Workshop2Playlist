@@ -452,6 +452,25 @@ public partial class W2PCore
         Utilities.Log($"Left the lobby with {saved.Count} request(s) waiting; they are saved for /w2p restore.", Utilities.LogLevel.Info);
     }
 
+#if DEBUG
+    // For the in-game self-test (Debug builds only).
+    internal static string debugQueueFilePath => queueFilePath;
+    internal bool debugRestorePending => pendingRestore != null || restoreRunning;
+
+    internal static SavedQueueFile debugReadSavedQueue()
+    {
+        string path = queueFilePath;
+        return File.Exists(path) ? JsonConvert.DeserializeObject<SavedQueueFile>(File.ReadAllText(path)) : null;
+    }
+
+    // Restores the given saved requests as if they had been read at start-up.
+    internal void debugRestore(List<SavedRequest> saved)
+    {
+        pendingRestore = saved;
+        restoreSavedQueueNow();
+    }
+#endif
+
     // /w2p reset also forgets the saved queue that wasn't restored yet, including one being restored.
     private void discardPendingRestore()
     {
