@@ -102,6 +102,8 @@ internal class RequestsWindow : IZeepGUIDrawer
         var requests = DisplayedRequests(Plugin.Core.requests);
         if (requests.Count == 0 && plugin.requestsWindowHideWhenEmpty.Value)
             return;
+        if (!NearRoundEnd(plugin.requestsWindowShowUnderSeconds.Value))
+            return;
         bool showList = plugin.requestsWindowShowList.Value;
 
         // Opacity only applies to the backgrounds; text stays solid.
@@ -182,6 +184,16 @@ internal class RequestsWindow : IZeepGUIDrawer
             gui.PopStyle<ImStyleWindowTitleBar>();
             gui.PopStyle<ImStyleBox>();
         }
+    }
+
+    // With "Show only near round end" set, true once the round timer is below it. Also true when
+    // there's no running timer (between rounds), so the window is up while the next track loads.
+    private static bool NearRoundEnd(int underSeconds)
+    {
+        if (underSeconds <= 0)
+            return true;
+        double? left = Utilities.RoundSecondsLeft();
+        return left == null || left.Value < underSeconds;
     }
 
     // The requests to show: only those whose track is still on the playlist (with "Keep on playlist

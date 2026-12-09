@@ -43,6 +43,33 @@ public partial class Utilities
     {
         return Plugin.Instance.modEnabled.Value && IsOnlineHost();
     }
+
+    // Seconds left in the online round, or null when no round timer is running (not online,
+    // between rounds, podium, or a lobby with no time limit). Worked out the way the game's own
+    // timer does it: the lobby's RoundTime minus the network time since LevelLoadedAtTime.
+    // GameState 0 is the round in progress; 1 and 2 are the end-of-round buffer and the podium.
+    public static double? RoundSecondsLeft()
+    {
+        try
+        {
+            var lobby = ZeepkistNetwork.CurrentLobby;
+            if (!ZeepkistNetwork.IsConnectedToGame || lobby == null || lobby.GameState != 0)
+                return null;
+            double total = lobby.RoundTime;
+            // No time limit: the game sends a huge (or infinite) round time.
+            if (double.IsNaN(total) || double.IsInfinity(total) || total <= 0 || total > 1e7)
+                return null;
+            double now = ZeepkistNetwork.Time;
+            if (now <= 0)
+                return null;
+            double left = total - (now - lobby.LevelLoadedAtTime);
+            return left < 0 ? 0 : left;
+        }
+        catch
+        {
+            return null;
+        }
+    }
     
     //quickly format chat messages
     public static Dictionary<string, string> formatChatMessage(string prefix, string message,
