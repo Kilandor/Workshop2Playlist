@@ -7,7 +7,7 @@ Room Service&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/room-service)
 ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/ztreamerbot) - [Github](https://github.com/Kilandor/ZtreamerBot)
 
 ## Features
-- Request tracks with a Steam Workshop link, a [zeepki.st](https://zeepki.st) link (one track, even from a pack), or by name (`black hole sun`, `black hole sun by kilandor`, `by kilandor`)<br />
+- Request tracks with a Steam Workshop link, a [zeepki.st](https://zeepki.st) link (one track, even from a pack), or by name or author<br />
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks.png)
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks_2.png)
 - Channel point rewards and commands through Streamer.bot, or in-game through Zua
