@@ -21,6 +21,16 @@ internal static class SelfTest
     private const string Single2Url = "https://steamcommunity.com/sharedfiles/filedetails/?id=3726718273";
     private const string Single3Url = "https://steamcommunity.com/sharedfiles/filedetails/?id=3726718524";
     private const string PackUrl = "https://steamcommunity.com/sharedfiles/filedetails/?id=3408894557";
+    // zeepki.st links: Black Hole Sun (uploaded as SingleUrl and inside a 39-track pack; the single
+    // upload should be picked) and Test_Level1 (one track of PackUrl).
+    private const string LevelSingleUrl = "https://zeepki.st/level/D214F3338CD848BC58678EBE7E99AD6C";
+    private const string LevelPackTrackUrl = "https://zeepki.st/level/CE560AE5E7FE499458EEF4605B2D3A83";
+    // Searches: one match (Black Hole Sun), several (100 and 200 Follower - Collab), none.
+    private const string SearchOne = "black hole sun";
+    private const string SearchSeveral = "collab by kilandor";
+    private const string SearchNone = "zzqq w2p selftest no such track";
+    // Author-time cap for the pack test, in seconds: some of the pack's tracks are under it, some over.
+    private const double PackTimeCap = 4;
     private const string ApiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
     private const string TestUser = "w2p_selftest";
     private const int PackCap = 3;
@@ -54,8 +64,8 @@ internal static class SelfTest
         var plugin = Plugin.Instance;
         var core = Plugin.Core;
         // Settings the tests change, saved just before and restored at the end.
-        bool autoQueue = false, stayOn = false, packAsOne = false;
-        int limit = 0, packLimit = 0;
+        bool autoQueue = false, stayOn = false, packAsOne = false, search = false, allowPacks = false;
+        int limit = 0, packLimit = 0, maxAuthorTime = 0;
 
         Log("Starting.");
         bool overridden = false;
@@ -96,7 +106,13 @@ internal static class SelfTest
             limit = plugin.maxRequestsPerUser.Value;
             packAsOne = plugin.packCountsAsOne.Value;
             packLimit = plugin.maxPackLimit.Value;
+            search = plugin.searchRequestsEnabled.Value;
+            allowPacks = plugin.allowPacks.Value;
+            maxAuthorTime = plugin.maxAuthorTimeSec.Value;
             overridden = true;
+            plugin.searchRequestsEnabled.Value = true;
+            plugin.allowPacks.Value = true;
+            plugin.maxAuthorTimeSec.Value = 0;
             plugin.autoQueueEnabled.Value = true;
             plugin.autoQueueStayOn.Value = false;
             plugin.maxRequestsPerUser.Value = 0;
@@ -104,6 +120,12 @@ internal static class SelfTest
             plugin.maxPackLimit.Value = PackCap;
             await OnMain(core.resetRequestQueue);
             await Gap();
+
+            // New-feature checks first. Each one skips its tracks again, which takes them off the
+            // playlist, so the steps after them still start from a playlist without the test tracks.
+            await TestRequestsWindow();
+            await TestPersistentQueue();
+            await TestLinksSearchAndLimits(single1, pack);
 
             // 1. Add a request
             await AddRequest(SingleUrl);
@@ -241,12 +263,208 @@ internal static class SelfTest
                 plugin.maxRequestsPerUser.Value = limit;
                 plugin.packCountsAsOne.Value = packAsOne;
                 plugin.maxPackLimit.Value = packLimit;
+                plugin.searchRequestsEnabled.Value = search;
+                plugin.allowPacks.Value = allowPacks;
+                plugin.maxAuthorTimeSec.Value = maxAuthorTime;
             }
             running = false;
             string summary = $"Done: {passed} passed, {failed} failed, {skipped} skipped. The test tracks stay on the playlist; load a fresh playlist before running again.";
             Log(summary, failed > 0 ? Utilities.LogLevel.Error : Utilities.LogLevel.Info);
             Utilities.SendLocalChatMessage("W2P self-test " + summary);
         }
+    }
+
+    // ---- Requests window (what it shows; drawing itself needs a person to look) ----
+    private static async Task TestRequestsWindow()
+    {
+        var core = Plugin.Core;
+        await AddRequest(SingleUrl);
+        if (core.debugRequests.Count != 1)
+        {
+            Check("window: set up", false, $"queue={core.debugRequests.Count}");
+            await ClearRequests();
+            return;
+        }
+        var request = core.debugRequests[0];
+        Check("window: count line", UI.RequestsWindow.CountText(core.debugRequests.Count, core.debugPaused) == "1 request waiting",
+            UI.RequestsWindow.CountText(core.debugRequests.Count, core.debugPaused));
+        string line = UI.RequestsWindow.LineText(0, request);
+        Check("window: list line shows track and requester",
+            line.StartsWith("1. " + request.name) && line.Contains(TestUser), line);
+        await OnMain(core.pauseRequests);
+        Check("window: count shows paused", UI.RequestsWindow.CountText(core.debugRequests.Count, core.debugPaused).EndsWith("(paused)"));
+        await Gap();
+        await ClearRequests();
+        // Next with an empty queue only lifts the pause.
+        await OnMain(core.nextRequestQueue);
+        Check("window: set back to not paused", !core.debugPaused);
+        await Gap();
+    }
+
+    // ---- Persistent queue: saved on every change, and a saved request is restored ----
+    private static async Task TestPersistentQueue()
+    {
+        var core = Plugin.Core;
+        if (core.debugRestorePending)
+        {
+            Skip("persistent queue", "requests saved from the last session are still waiting to be restored");
+            return;
+        }
+        await AddRequest(SingleUrl);
+        if (core.debugRequests.Count != 1)
+        {
+            Check("persist: set up", false, $"queue={core.debugRequests.Count}");
+            await ClearRequests();
+            return;
+        }
+        string uid = core.debugRequests[0].uid;
+        var saved = W2PCore.debugReadSavedQueue()?.requests?.Where(r => r.uid == uid).ToList() ?? new List<SavedRequest>();
+        Check("persist: request saved to disk", saved.Count == 1 && saved[0].request?.User == TestUser,
+            W2PCore.debugQueueFilePath);
+
+        // Take it off the playlist and the queue, as if the game was closed and the playlist changed.
+        await ClearRequests();
+        int left = W2PCore.debugReadSavedQueue()?.requests?.Count ?? 0;
+        Check("persist: saved queue follows the queue", left == 0, $"saved={left}");
+        if (saved.Count != 1)
+            return;
+
+        await OnMain(() => core.debugRestore(saved));
+        await WaitIdle("restoring the saved queue");
+        Check("persist: restored into the queue", core.debugRequests.Any(r => r.uid == uid), $"queue={core.debugRequests.Count}");
+        Check("persist: restored track added to the playlist again", Playlist.Any(l => l.UID == uid));
+        Check("persist: restored request keeps the requester",
+            core.debugRequests.FirstOrDefault(r => r.uid == uid)?.request?.User == TestUser);
+        await ClearRequests();
+    }
+
+    // ---- zeepki.st links, search by name, per-reward limits (need the new backend) ----
+    private static async Task TestLinksSearchAndLimits(List<string> single1, List<string> pack)
+    {
+        var core = Plugin.Core;
+        var plugin = Plugin.Instance;
+        JObject packData = await Fixture(PackUrl);
+        if (!await BackendKnows(LevelSingleUrl))
+        {
+            Skip("zeepki.st links, search and limits", "the backend doesn't resolve zeepki.st links yet; upload the new index.php");
+            return;
+        }
+
+        // zeepki.st link to a level that is both a single and in a pack: the single upload's track.
+        await AddRequest(LevelSingleUrl);
+        Check("zeepki.st: one track added", core.debugRequests.Count == 1, $"queue={core.debugRequests.Count}");
+        Check("zeepki.st: the single upload's track", core.debugRequests.Count == 1 && single1.Contains(core.debugRequests[0].uid),
+            core.debugRequests.FirstOrDefault()?.uid);
+        await ClearRequests();
+
+        // zeepki.st link to one track of a pack: only that track, not the pack.
+        await AddRequest(LevelPackTrackUrl);
+        Check("zeepki.st pack track: only that track", core.debugRequests.Count == 1 && pack.Contains(core.debugRequests[0].uid),
+            $"queue={core.debugRequests.Count}");
+        await ClearRequests();
+
+        // Search
+        await AddRequest(SearchOne);
+        Check("search: one match added", core.debugRequests.Count == 1 && single1.Contains(core.debugRequests[0].uid),
+            $"queue={core.debugRequests.Count}, refused={W2PCore.debugLastRefusal ?? "no"}");
+        await ClearRequests();
+        await AddRequest(SearchSeveral);
+        Check("search: several matches refused as ambiguous", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "ambiguous",
+            $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
+        await ClearRequests();
+        await AddRequest(SearchNone);
+        Check("search: no match refused as notFound", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "notFound",
+            $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
+        plugin.searchRequestsEnabled.Value = false;
+        await AddRequest(SearchOne);
+        Check("search off: text refused as invalid", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "invalid",
+            $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
+        plugin.searchRequestsEnabled.Value = true;
+        await ClearRequests();
+
+        // Per-reward limits, as Streamer.bot sends them in "options"
+        await AddRequest(PackUrl, r => r.AllowPacks = false);
+        Check("allowPacks off: pack refused", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "packNotAllowed",
+            $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
+        await ClearRequests();
+        await AddRequest(LevelSingleUrl, r => r.MaxAuthorTimeSec = 30);
+        Check("max author time: a 0:55 track refused as tooLong", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "tooLong",
+            $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
+        await ClearRequests();
+
+        // A pack with an author-time cap and a reward's own track limit: only short tracks, at most 2.
+        var times = new Dictionary<string, double?>();
+        foreach (var level in (packData?["levels"] as JArray ?? new JArray()).OfType<JObject>())
+        {
+            string uid = level["UID"]?.ToString() ?? "";
+            JToken time = level["AuthorTime"];
+            times[uid] = time != null && (time.Type is JTokenType.Float or JTokenType.Integer) ? (double)time : null;
+        }
+        int eligible = times.Values.Count(t => t == null || t <= PackTimeCap);
+        if (eligible == 0 || eligible == times.Count)
+            Skip("max author time / maxTracks on a pack", $"needs a pack with tracks on both sides of {PackTimeCap}s");
+        else
+        {
+            await AddRequest(PackUrl, r =>
+            {
+                r.MaxAuthorTimeSec = PackTimeCap;
+                r.MaxTracks = 2;
+            });
+            var uids = core.debugRequests.Select(r => r.uid).ToList();
+            Check("max author time: pack keeps only tracks under the cap",
+                uids.Count > 0 && uids.All(u => times.TryGetValue(u, out double? t) && (t == null || t <= PackTimeCap)),
+                $"queue={uids.Count}");
+            Check("maxTracks: pack trimmed to the reward's 2", uids.Count == Math.Min(2, eligible), $"queue={uids.Count}");
+            await ClearRequests();
+        }
+    }
+
+    // Skips every waiting request, which also takes its track off the playlist.
+    private static async Task ClearRequests()
+    {
+        var core = Plugin.Core;
+        for (int i = 0; core.debugRequests.Count > 0 && i < 20; i++)
+        {
+            await MainThread.Switch();
+            EnsureLobby();
+            await core.skipNextRequestQueue();
+        }
+        await Gap();
+    }
+
+    // The backend answers this link with levels (false: it's an older backend, or it's down).
+    private static async Task<bool> BackendKnows(string url)
+    {
+        try
+        {
+            return (string)(await Fixture(url))?["status"] == "success";
+        }
+        catch (Exception e)
+        {
+            Log("Backend check failed: " + e.Message, Utilities.LogLevel.Warning);
+            return false;
+        }
+    }
+
+    private static async Task<JObject> Fixture(string url)
+    {
+        var response = await http.GetAsync(ApiUrlBase + Uri.EscapeDataString(url));
+        string body = await response.Content.ReadAsStringAsync();
+        await MainThread.Switch();
+        return JObject.Parse(body);
+    }
+
+    private static async Task WaitIdle(string what)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(RequestTimeoutSeconds);
+        do
+        {
+            await Task.Delay(250);
+            await MainThread.Switch();
+        } while (Plugin.Core.debugBusy && DateTime.UtcNow < deadline);
+        if (Plugin.Core.debugBusy)
+            throw new AbortTest($"still {what} after {RequestTimeoutSeconds}s");
+        EnsureLobby();
     }
 
     private static List<OnlineZeeplevel> Playlist => ZeepkistNetwork.CurrentLobby.Playlist;
@@ -285,11 +503,14 @@ internal static class SelfTest
 
     // Queues a request as Streamer.bot would (without redemption ids, so nothing is refunded)
     // and waits until it has been processed. A request that doesn't finish stops the test.
-    private static async Task AddRequest(string url)
+    private static async Task AddRequest(string url, Action<RequestInfo> options = null)
     {
         await MainThread.Switch();
         EnsureLobby();
-        Plugin.Core.queueWorkshopItem(url, TestUser);
+        var request = RequestInfo.Local(TestUser);
+        options?.Invoke(request);
+        W2PCore.debugLastRefusal = null;
+        Plugin.Core.queueWorkshopItem(url, request);
         var deadline = DateTime.UtcNow.AddSeconds(RequestTimeoutSeconds);
         do
         {

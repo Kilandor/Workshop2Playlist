@@ -82,12 +82,7 @@ internal class RequestsWindow : IZeepGUIDrawer
         bool showCount, bool showList)
     {
         if (showCount)
-        {
-            string count = requests.Count == 1 ? "1 request waiting" : $"{requests.Count} requests waiting";
-            if (Plugin.Core.requestsPaused)
-                count += " (paused)";
-            gui.Text(count);
-        }
+            gui.Text(CountText(requests.Count, Plugin.Core.requestsPaused));
         if (!showList || requests.Count == 0)
             return;
         if (showCount)
@@ -95,15 +90,23 @@ internal class RequestsWindow : IZeepGUIDrawer
 
         gui.BeginScrollable();
         for (int i = 0; i < requests.Count; i++)
-        {
-            var request = requests[i];
-            string requester = request.request?.User ?? "";
-            string line = $"{i + 1}. {request.name}";
-            if (requester != "")
-                line += $"  ({requester})";
-            gui.Text(line, false, ImTextOverflow.Ellipsis);
-        }
+            gui.Text(LineText(i, requests[i]), false, ImTextOverflow.Ellipsis);
         gui.EndScrollable();
+    }
+
+    // The count line, e.g. "2 requests waiting (paused)".
+    internal static string CountText(int count, bool paused)
+    {
+        string text = count == 1 ? "1 request waiting" : $"{count} requests waiting";
+        return paused ? text + " (paused)" : text;
+    }
+
+    // One list line: position, track and who asked for it.
+    internal static string LineText(int index, RequestQueue request)
+    {
+        string requester = request.request?.User ?? "";
+        string line = $"{index + 1}. {request.name}";
+        return requester != "" ? line + $"  ({requester})" : line;
     }
 
     // Top right, below the game's own top bar; the user can move and resize it from there.

@@ -1058,6 +1058,10 @@ public partial class W2PCore
 
     private static void sendStatus(RequestInfo request, JObject argsObj, bool added, string reason = null)
     {
+#if DEBUG
+        if (!added)
+            debugLastRefusal = reason ?? argsObj["reason"]?.ToString();
+#endif
         if (!added && !request.ReportsBack)
             return;
         argsObj["status"] = added;
@@ -1106,6 +1110,8 @@ public partial class W2PCore
     internal bool debugPaused => autoQueuePaused;
     internal bool debugAutoQueueActive => autoQueueActive;
     internal string debugDesiredNextUid => desiredNextUid;
+    // The reason the last request was refused, whether or not it was reported to Streamer.bot.
+    internal static string debugLastRefusal;
 #endif
 
     public void updateRequestQueueCount()
