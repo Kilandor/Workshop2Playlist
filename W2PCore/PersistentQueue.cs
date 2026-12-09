@@ -284,8 +284,10 @@ public partial class W2PCore
                 asyncUpdateServerPlaylist().Forget("Update server playlist");
 
             surviving.UnionWith(keep.Select(r => r.requestId));
-            refundDroppedRequests(dropped, surviving);
+            // Save first (updateRequestQueueCount saves the queue), so a crash right after the
+            // "no longer available" replies can't send them again next session.
             updateRequestQueueCount();
+            refundDroppedRequests(dropped, surviving);
 
             Utilities.Log($"Restored {restored.Count} saved request(s) ({added} added to the playlist again), dropped {dropped.Count}, {played} playing now.", Utilities.LogLevel.Info);
             if (restored.Count > 0 || dropped.Count > 0)
@@ -297,7 +299,12 @@ public partial class W2PCore
                     dropped.Count > 0 ? Utilities.LogLevel.Warning : Utilities.LogLevel.Info);
             }
             if (restored.Count > 0)
+            {
+                // Paused: a restored request may now be next; keep it waiting, as for a new request.
+                if (autoQueuePaused)
+                    keepRequestsWaiting();
                 onRequestAdded();
+            }
         }
         finally
         {
