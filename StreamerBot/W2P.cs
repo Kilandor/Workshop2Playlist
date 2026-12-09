@@ -462,19 +462,21 @@ public class CPHInline
     // Any W2P reward currently usable means requests are on, so toggling turns them all off.
     public bool RewardsToggle()
     {
-        JObject config = LoadConfig();
-        bool anyOn = false;
-        foreach (var reward in CPH.TwitchGetRewards())
-        {
-            if (RewardConfig(config, reward.Id) != null && reward.Enabled && !reward.Paused)
-            {
-                anyOn = true;
-                break;
-            }
-        }
+        bool anyOn = RequestsAreOn(LoadConfig(), null);
         Say(anyOn ? "requestsOff" : "requestsOn", null);
         ReportRewardFailures(SetRewards(!anyOn), !anyOn);
         return true;
+    }
+
+    // Requests are on when any W2P reward (other than skipRewardId) is usable right now.
+    private bool RequestsAreOn(JObject config, string skipRewardId)
+    {
+        foreach (var reward in CPH.TwitchGetRewards())
+        {
+            if (reward.Id != skipRewardId && RewardConfig(config, reward.Id) != null && reward.Enabled && !reward.Paused)
+                return true;
+        }
+        return false;
     }
 
     // Streamer.bot start and stream online: requests start off. Failures are only logged.
@@ -781,8 +783,16 @@ public class CPHInline
                 }
                 if (step == "add")
                 {
+                    // Match the other rewards: on if requests are on, otherwise paused or disabled
+                    // like the rest. With no other rewards yet, requests count as off.
+                    bool on = RequestsAreOn(config, rewardId);
+                    bool pause = (string)config["rewardMethod"] == "pause";
                     rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
                     SaveConfig(config);
+                    string problem = SetRewardState(rewardId, on, pause);
+                    if (problem != null)
+                        state["notice"] = "Added " + RewardTitle(rewardId, RewardConfig(config, rewardId)) + ", but couldn't turn it "
+                                          + (on ? "on" : pause ? "paused" : "off") + " to match the other rewards (" + problem + ").";
                 }
                 state["rewardId"] = rewardId;
                 state["setting"] = 0;
