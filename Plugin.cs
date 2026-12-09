@@ -12,6 +12,7 @@ using ZeepSDK.ChatCommands;
 using ZeepSDK.Racing;
 using ZeepSDK.Scripting;
 using ZeepSDK.Settings;
+using ZeepSDK.Settings.Drawers;
 using ZeepSDK.Storage;
 using ZeepSDK.UI;
 
@@ -207,9 +208,9 @@ public class Plugin : BaseUnityPlugin
             "Hide the window while no requests are waiting.");
         requestsWindowNearRoundEnd = Bind("5. Requests window", "Show only near round end", false,
             "Show the window only near the end of a round, and between rounds.");
-        requestsWindowRoundEndSeconds = Bind("5. Requests window", "Show only near round end seconds", 30,
+        requestsWindowRoundEndSeconds = Bind("5. Requests window", "Round end seconds", 30,
             "With \"Show only near round end\" on, the window shows once the round timer is below this many seconds.",
-            new AcceptableValueRange<int>(1, 3600), renamedFrom: ("5. Requests window", "Round end seconds"));
+            new AcceptableValueRange<int>(1, 3600));
         requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
             "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
             new AcceptableValueRange<float>(0.1f, 1f));
@@ -250,17 +251,41 @@ public class Plugin : BaseUnityPlugin
     }
 
     // Groups the sections into tabs in ZeepSDK's mod settings. Section names stay as they are, so
-    // saved settings carry over. Every section has to be listed: one that isn't shows below the tabs.
+    // saved settings carry over. Every section has to be listed: one that isn't is left out.
+    // ZeepSDK lists a section's settings by name and has no order option, so the "5. Requests
+    // window" section is laid out by hand to put "Round end seconds" right under its toggle.
     private void SettingsTabs()
     {
-        SettingsApi.ConfigureModSettingsTabs(this, tabs =>
+        SettingsApi.RegisterModSettingsDrawers(this, context => new IZeepSettingsDrawer[]
         {
-            tabs.Tab("General", "1. General", "9. Dev / Debug");
-            tabs.Tab("Requests", "2. Requests");
-            tabs.Tab("Limits", "3. Limits");
-            tabs.Tab("Keys", "4. Keys");
-            tabs.Tab("Window", "5. Requests window", "6. Window style");
+            context.CreateTabbedSectionsDrawer(tabs =>
+            {
+                tabs.Tab("General", "1. General", "9. Dev / Debug");
+                tabs.Tab("Requests", "2. Requests");
+                tabs.Tab("Limits", "3. Limits");
+                tabs.Tab("Keys", "4. Keys");
+                var window = tabs.Tab("Window");
+                window.Drawer(new ZeepSettingsHeaderDrawer("5. Requests window"));
+                foreach (var entry in RequestsWindowSettingsOrder(context))
+                    window.Entry(entry);
+                window.Section("6. Window style");
+            })
         });
+    }
+
+    // The "5. Requests window" settings in ZeepSDK's usual (by name) order, with "Round end
+    // seconds" moved to just below "Show only near round end".
+    private System.Collections.Generic.List<ConfigEntryBase> RequestsWindowSettingsOrder(ModSettingsDrawerBuildContext context)
+    {
+        var entries = new System.Collections.Generic.List<ConfigEntryBase>();
+        if (context.EntriesBySection.TryGetValue("5. Requests window", out var section))
+            entries.AddRange(section);
+        if (entries.Remove(requestsWindowRoundEndSeconds))
+        {
+            int toggle = entries.IndexOf(requestsWindowNearRoundEnd);
+            entries.Insert(toggle < 0 ? entries.Count : toggle + 1, requestsWindowRoundEndSeconds);
+        }
+        return entries;
     }
 
     // Config.Bind with a wrapped tooltip, carrying over the saved value of a renamed/moved setting.
