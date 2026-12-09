@@ -68,7 +68,6 @@ public class Plugin : BaseUnityPlugin
         Core = new W2PCore();
         baseLogger = Logger;
         ConfigSetup();
-        Core.loadSavedQueue();
         SettingsTabs();
 
         harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
@@ -84,6 +83,8 @@ public class Plugin : BaseUnityPlugin
         ChatCommandApi.RegisterLocalChatCommand<SelfTestCommand>();
 #endif
         
+        // Restored the first time a level loads while hosting.
+        Core.loadSavedQueue();
         RacingApi.LevelLoaded += Core.levelLoaded;
         ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
         //Register Events
