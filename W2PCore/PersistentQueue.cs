@@ -32,7 +32,8 @@ internal class SavedQueueFile
     public List<SavedRequest> requests = new List<SavedRequest>();
 }
 
-// Keeps the request queue across game restarts. The queue is saved whenever it changes. The saved
+// Keeps the request queue across game restarts and lobbies. The queue is saved whenever it
+// changes, and leaving a lobby moves the waiting requests into the saved ones. The saved
 // requests come back on their own the first time a level loads in a lobby the host created (if
 // "Auto-restore" is on); in a lobby the host was handed, or with auto-restore off, the host is
 // told to use /w2p restore, so the saved tracks never land in someone else's playlist unasked.
@@ -131,7 +132,10 @@ public partial class W2PCore
     {
         if (restoreRunning && LevelApi.CurrentLevel != null)
             playedDuringRestore.Add(LevelApi.CurrentLevel.UID);
-        if (pendingRestore == null || restoreRunning || !Utilities.CanControlPlaylist()
+        // A saved track that plays (requested again and played, or picked by hand) is done.
+        if (!restoreRunning && LevelApi.CurrentLevel != null && Utilities.CanControlPlaylist())
+            retireSavedRequest(LevelApi.CurrentLevel.UID);
+        if (pendingRestore == null || pendingRestore.Count == 0 || restoreRunning || !Utilities.CanControlPlaylist()
             || ZeepkistNetwork.CurrentLobby?.Playlist == null)
             return;
         string lobbyId = ZeepkistNetwork.CurrentLobby.ID;
@@ -144,7 +148,7 @@ public partial class W2PCore
         if (restoreHintLobbyId == lobbyId)
             return;
         restoreHintLobbyId = lobbyId;
-        Utilities.SendLocalChatMessage($"{pendingRestore.Count} request(s) were saved from last session. Type /w2p restore to add them back.");
+        Utilities.SendLocalChatMessage($"{pendingRestore.Count} request(s) are saved from an earlier lobby or session. Type /w2p restore to add them back.");
     }
 
     /// <summary>/w2p restore: brings the saved requests back now, whatever the auto-restore setting.</summary>
@@ -181,13 +185,14 @@ public partial class W2PCore
 
     private async Task restoreSavedQueue(string lobbyId)
     {
+        bool handedOff = false;
         try
         {
             var saved = pendingRestore;
             if (saved == null)
                 return;
             int generation = restoreGeneration;
-            // Still hosting the same lobby, and no reset since the restore started.
+            // Still hosting the same lobby, and no reset or lobby change since the restore started.
             bool stillValid() => generation == restoreGeneration && pendingRestore == saved
                 && Utilities.CanControlPlaylist() && ZeepkistNetwork.CurrentLobby?.ID == lobbyId;
             if (!stillValid())
@@ -229,6 +234,10 @@ public partial class W2PCore
                 {
                     bool ready = await WorkshopPreDownload.EnsureReady(item.Key, item.Select(r => r.uid).ToList());
                     await MainThread.Switch();
+                    // Reset, or left the lobby: start no more downloads (the saved queue stays
+                    // for the next lobby after leaving).
+                    if (!stillValid())
+                        return;
                     if (ready)
                         continue;
                     Utilities.Log($"Saved request(s) from workshop item {item.Key} couldn't be downloaded; dropping them.", Utilities.LogLevel.Warning);
@@ -240,7 +249,6 @@ public partial class W2PCore
                 }
             }
 
-            // Left the lobby while downloading (the saved queue stays for the next lobby), or reset.
             if (!stillValid())
                 return;
 
@@ -278,31 +286,113 @@ public partial class W2PCore
             }
 
             // Saved requests are older than anything that came in this session, so they go first.
+            // They stay saved as well until the playlist has gone out (finishRestore).
             requestQueue.InsertRange(0, restored);
-            pendingRestore = null;
-            if (added > 0)
-                asyncUpdateServerPlaylist().Forget("Update server playlist");
-
-            surviving.UnionWith(keep.Select(r => r.requestId));
-            refundDroppedRequests(dropped, surviving);
             updateRequestQueueCount();
+            surviving.UnionWith(keep.Select(r => r.requestId));
+            if (restored.Count > 0)
+            {
+                // Paused: a restored request may now be next; keep it waiting, as for a new request.
+                if (autoQueuePaused)
+                    keepRequestsWaiting();
+                onRequestAdded();
+            }
+
+            handedOff = true;
+            finishRestore(saved, generation, lobbyId, restored, dropped, surviving, added, played)
+                .Forget("Finish restore");
+        }
+        finally
+        {
+            if (!handedOff)
+                restoreRunning = false;
+        }
+    }
+
+    // Sends the playlist with the tracks added back, then forgets the saved requests. If the host
+    // lost control first, the restored requests are taken out again and stay saved, so
+    // /w2p restore can run again.
+    private async Task finishRestore(List<SavedRequest> saved, int generation, string lobbyId,
+        List<RequestQueue> restored, List<SavedRequest> dropped, HashSet<int> surviving, int added, int played)
+    {
+        try
+        {
+            bool sent = added == 0 || await asyncUpdateServerPlaylist();
+            await MainThread.Switch();
+            // A reset or leaving the lobby already dealt with the queue and the saved requests.
+            if (generation != restoreGeneration || pendingRestore != saved)
+                return;
+            if (!sent || !Utilities.CanControlPlaylist() || ZeepkistNetwork.CurrentLobby?.ID != lobbyId)
+            {
+                foreach (var request in restored)
+                    requestQueue.Remove(request);
+                // Ones that played meanwhile are done.
+                saved.RemoveAll(r => playedDuringRestore.Contains(r.uid));
+                if (saved.Count == 0)
+                    pendingRestore = null;
+                updateRequestQueueCount();
+                Utilities.Log("Lost control of the playlist before the restored requests went out; they stay saved.", Utilities.LogLevel.Warning);
+                if (pendingRestore != null)
+                    Utilities.SendLocalChatMessage("The saved requests couldn't be restored. Type /w2p restore to try again while hosting.");
+                return;
+            }
+
+            pendingRestore = null;
+            // Save first (updateRequestQueueCount saves the queue), so a crash right after the
+            // "no longer available" replies can't send them again next session.
+            updateRequestQueueCount();
+            refundDroppedRequests(dropped, surviving);
 
             Utilities.Log($"Restored {restored.Count} saved request(s) ({added} added to the playlist again), dropped {dropped.Count}, {played} playing now.", Utilities.LogLevel.Info);
             if (restored.Count > 0 || dropped.Count > 0)
             {
-                string text = $"Restored {restored.Count} requested track(s) from last session";
+                string text = $"Restored {restored.Count} requested track(s)";
                 if (dropped.Count > 0)
                     text += $", {dropped.Count} no longer available";
                 Utilities.sendMessenger(text + ".", Plugin.Instance.messengerDuration.Value,
                     dropped.Count > 0 ? Utilities.LogLevel.Warning : Utilities.LogLevel.Info);
             }
-            if (restored.Count > 0)
-                onRequestAdded();
         }
         finally
         {
             restoreRunning = false;
         }
+    }
+
+    // A saved request whose track was requested again or has played is done: forget it.
+    private void retireSavedRequest(string uid)
+    {
+        if (pendingRestore == null || pendingRestore.RemoveAll(r => r.uid == uid) == 0)
+            return;
+        if (pendingRestore.Count == 0 && !restoreRunning)
+            pendingRestore = null;
+        saveQueue();
+    }
+
+    /// <summary>
+    /// Left the lobby (MultiplayerApi.DisconnectedFromGame): the waiting requests leave with it and
+    /// are kept as saved requests, restored by the usual rules (on their own only in a lobby the
+    /// host creates, otherwise with /w2p restore). A restore still running is cancelled.
+    /// </summary>
+    internal void onLeftLobby()
+    {
+        if (requestQueue.Count == 0)
+            return;
+        var queuedUids = requestQueue.Select(r => r.uid).ToHashSet();
+        var saved = new List<SavedRequest>();
+        if (pendingRestore != null)
+            saved.AddRange(pendingRestore.Where(r => !queuedUids.Contains(r.uid)));
+        saved.AddRange(requestQueue.Select(toSaved));
+        pendingRestore = saved;
+        restoreGeneration++;
+        requestQueue.Clear();
+        requestedUids.Clear();
+        autoQueueActive = false;
+        autoQueueWaiting = false;
+        autoQueuePaused = false;
+        desiredNextUid = null;
+        updateRequestQueueCount();
+        Utilities.Log($"Left the lobby with {saved.Count} request(s) waiting; they are saved for /w2p restore.", Utilities.LogLevel.Info);
     }
 
     // A dropped request is reported as refused through the usual status reply, so Streamer.bot can

@@ -344,6 +344,8 @@ public partial class W2PCore
                             request = request
                         });
                         requestedUids.Add(uid);
+                        // Requested again: this request replaces any saved copy of the track.
+                        retireSavedRequest(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
                         lastAuthor = author;
@@ -891,7 +893,8 @@ public partial class W2PCore
         desiredNextUid = null;
     }
 
-    public static async Task asyncUpdateServerPlaylist()
+    // True once the playlist went out; false if the host could no longer change it.
+    public static async Task<bool> asyncUpdateServerPlaylist()
     {
         // Ensure only one call runs at a time
         await updatePlaylistQueue.WaitAsync();
@@ -909,11 +912,12 @@ public partial class W2PCore
                 await MainThread.Switch();
             }
             if (!Utilities.CanControlPlaylist())
-                return;
+                return false;
             MultiplayerApi.UpdateServerPlaylist();
             markPlaylistChanged();
             // The delay zeepkist has for playlist updates is around 3 seconds
             await Task.Delay(5000); 
+            return true;
         }
         finally
         {
