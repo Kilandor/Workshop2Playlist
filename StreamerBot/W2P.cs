@@ -43,15 +43,31 @@ public class CPHInline
     // their platform, never on.
     private const string Twitch = "twitch";
     private const string Altstream = "altstream";
-    private static readonly Dictionary<string, string[]> PlatformActions = new Dictionary<string, string[]>
+    // Actions are found by their id from the import, so renaming one doesn't break this.
+    private class PlatformAction
     {
-        { Twitch, new[] { "AddWorkshopItem - Twitch", "Stream Online Disable Rewards - Twitch" } },
-        { Altstream, new[] { "AddWorkshopItem - AltStream" } },
-    };
-    private static readonly Dictionary<string, string[]> OptionalPlatformActions = new Dictionary<string, string[]>
+        public string Id;
+        public string Name;
+        public bool Optional;
+    }
+
+    private static readonly Dictionary<string, PlatformAction[]> PlatformActions = new Dictionary<string, PlatformAction[]>
     {
-        { Twitch, new[] { "AddWorkshopItem Command - Twitch" } },
-        { Altstream, new[] { "W2P Chat Commands - AltStream" } },
+        {
+            Twitch, new[]
+            {
+                new PlatformAction { Id = "8091eead-aa03-4bf7-b38c-667be1dea746", Name = "AddWorkshopItem - Twitch" },
+                new PlatformAction { Id = "dcef289d-a523-40a6-8844-cdc40934ad1b", Name = "Stream Online Disable Rewards - Twitch" },
+                new PlatformAction { Id = "a8a6c897-dcbe-4ffb-8320-68f50fe4138b", Name = "AddWorkshopItem Command - Twitch", Optional = true },
+            }
+        },
+        {
+            Altstream, new[]
+            {
+                new PlatformAction { Id = "49ae903d-1769-4d67-a4b6-901af4c0d5f2", Name = "AddWorkshopItem - AltStream" },
+                new PlatformAction { Id = "758bb883-8cee-4e88-9ee0-1a6bdc4bdfc0", Name = "W2P Chat Commands - AltStream" },
+            }
+        },
     };
 
     // The Alt-Stream integration's code action, and the prefix of Alt-Stream reward keys in
@@ -228,7 +244,7 @@ public class CPHInline
     }
 
     // Alt-Stream "Message Received": the same chat commands as the Twitch ones, with the same
-    // permissions. Streamer.bot's own commands don't see Alt-Stream chat. Off in the import.
+    // permissions. Streamer.bot's own commands don't see Alt-Stream chat. On with the platform.
     public bool OnAltstreamChat()
     {
         if (!PlatformOn(LoadConfig(), Altstream) || ArgBool("IsBot"))
@@ -691,6 +707,7 @@ public class CPHInline
     // Streamer.bot start and stream online: requests start off. Failures are only logged.
     public bool OnStartup()
     {
+        ApplyPlatforms(LoadConfig());
         SetRequestsOn(false);
         SetRewards(false);
         return true;
@@ -1047,8 +1064,7 @@ public class CPHInline
                 SaveConfig(config);
                 ApplyPlatforms(config);
                 if (on && platform == Altstream)
-                    state["notice"] = "Alt-Stream is on. Check the \"" + PlatformActions[Altstream][0] + "\" action has the trigger "
-                                      + "Custom > Altstream > Redemption Received, and add your Alt-Stream reward with 1 in the menu.";
+                    state["notice"] = "Alt-Stream is on, with its chat commands. Add your Alt-Stream reward with 1 in the menu.";
                 break;
             }
             case "add":
@@ -1176,6 +1192,9 @@ public class CPHInline
 
     private void EndSetup(string message)
     {
+        // Again on the way out: when setup runs straight after an import, Streamer.bot may still be
+        // applying the import's on/off states while it's open.
+        ApplyPlatforms(LoadConfig());
         CPH.UnsetGlobalVar(SetupStateVar, false);
         CPH.UnsetGlobalVar(SetupContinueVar, false);
         CPH.LogInfo("[W2P] " + message + " Config: " + LoadConfig().ToString(Formatting.None));
@@ -1469,20 +1488,23 @@ public class CPHInline
         foreach (var pair in PlatformActions)
         {
             bool on = PlatformOn(config, pair.Key);
-            foreach (string action in pair.Value)
+            foreach (PlatformAction action in pair.Value)
             {
-                if (!CPH.ActionExists(action))
+                if (on && action.Optional)
                     continue;
-                if (on)
-                    CPH.EnableAction(action);
-                else
-                    CPH.DisableAction(action);
+                try
+                {
+                    if (on)
+                        CPH.EnableActionById(action.Id);
+                    else
+                        CPH.DisableActionById(action.Id);
+                    CPH.LogInfo("[W2P] Turned " + (on ? "on " : "off ") + action.Name);
+                }
+                catch (Exception e)
+                {
+                    CPH.LogWarn("[W2P] Couldn't turn " + (on ? "on " : "off ") + action.Name + ": " + e.Message);
+                }
             }
-            if (on)
-                continue;
-            foreach (string action in OptionalPlatformActions[pair.Key])
-                if (CPH.ActionExists(action))
-                    CPH.DisableAction(action);
         }
     }
 

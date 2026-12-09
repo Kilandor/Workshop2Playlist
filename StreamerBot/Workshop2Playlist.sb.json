@@ -113,7 +113,16 @@
         "alwaysRun": false,
         "randomAction": false,
         "concurrent": false,
-        "triggers": [],
+        "triggers": [
+          {
+            "name": "Redemption Received",
+            "eventName": "Redemption Received",
+            "id": "9a2e8398-b15f-4f45-8f8f-e4a4bb818241",
+            "type": 18002,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
         "subActions": [
           {
             "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
@@ -142,7 +151,16 @@
         "alwaysRun": false,
         "randomAction": false,
         "concurrent": false,
-        "triggers": [],
+        "triggers": [
+          {
+            "name": "Message Received",
+            "eventName": "Message Received",
+            "id": "11423b93-f289-4932-84d9-af8b695b1e16",
+            "type": 18002,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
         "subActions": [
           {
             "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
