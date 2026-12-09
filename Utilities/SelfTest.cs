@@ -24,8 +24,8 @@ internal static class SelfTest
     private const string ApiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
     private const string TestUser = "w2p_selftest";
     private const int PackCap = 3;
-    // Stay clear of the server's 3s "too fast" playlist-change gap between steps.
-    private const int StepGapMs = 3500;
+    // Stay clear of the server's 3s "too fast" playlist-change gap (W2P keeps 3.5s) between steps.
+    private const int StepGapMs = 4000;
     // Longer than the pre-download's own 2 minute timeout plus the backend lookup.
     private const int RequestTimeoutSeconds = 180;
 

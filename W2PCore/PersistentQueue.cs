@@ -404,14 +404,10 @@ public partial class W2PCore
             refundDroppedRequests(dropped, surviving);
 
             Utilities.Log($"Restored {restored.Count} saved request(s) ({added} added to the playlist again), dropped {dropped.Count}, {played} playing now.", Utilities.LogLevel.Info);
-            if (restored.Count > 0 || dropped.Count > 0)
-            {
-                string text = $"Restored {restored.Count} requested track(s)";
-                if (dropped.Count > 0)
-                    text += $", {dropped.Count} no longer available";
-                Utilities.sendMessenger(text + ".", Plugin.Instance.messengerDuration.Value,
-                    dropped.Count > 0 ? Utilities.LogLevel.Warning : Utilities.LogLevel.Info);
-            }
+            // Dropped requests are answered in chat through Streamer.bot, so only the restore gets a popup.
+            if (restored.Count > 0)
+                Utilities.sendMessenger($"Restored {restored.Count} requested track(s).",
+                    Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
         }
         finally
         {
