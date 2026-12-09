@@ -26,7 +26,7 @@ internal class RequestsWindow : IZeepGUIDrawer
     private const string WindowId = "W2P track requests";
     private const string Title = "Track Requests";
     // U+23F8 (pause symbol); Imui's font (NotoSansMono-Merged) has the glyph.
-    private const string PausedIcon = "23F8";
+    private const string PausedIcon = "\u23F8";
     private const string PositionFile = "requests-window";
     // Wait for the window to sit still this long before saving a move or taking a resize.
     private const float SettleSeconds = 0.75f;
