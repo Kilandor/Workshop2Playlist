@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using ZeepkistClient;
+using ZeepkistNetworking;
+using ZeepSDK.Level;
+using ZeepSDK.Multiplayer;
+
+namespace Workshop2Playlist;
+
+/// <summary>
+/// One waiting request as saved to disk.
+/// </summary>
+public class SavedRequest
+{
+    public string name = "";
+    public string uid = "";
+    public string author = "";
+    public ulong workshopId;
+    public string user = "";
+    // Tracks of one request (a pack) share this id; it's only used to group them in the file.
+    public int requestId;
+    public RequestInfo request;
+}
+
+internal class SavedQueueFile
+{
+    public int v = 1;
+    public List<SavedRequest> requests = new List<SavedRequest>();
+}
+
+// Keeps the request queue across game restarts. The queue is saved whenever it changes and
+// restored the first time a level loads while hosting: tracks still in the playlist go straight
+// back in the queue, missing ones are added to the playlist again, and ones that can't be added
+// are dropped and reported to Streamer.bot as refused, like any other failed request.
+public partial class W2PCore
+{
+    private const string QueueFileName = "request-queue.json";
+    // Saved requests waiting to be restored, oldest first; null when there is nothing to restore.
+    private List<SavedRequest> pendingRestore;
+    private bool restoreRunning;
+
+    private static string queueFilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "Zeepkist", "Mods", MyPluginInfo.PLUGIN_GUID, QueueFileName);
+
+    /// <summary>Reads the queue saved by the last session. Call once, after the config is bound.</summary>
+    internal void loadSavedQueue()
+    {
+        if (!Plugin.Instance.restoreQueueEnabled.Value)
+            return;
+        try
+        {
+            string path = queueFilePath;
+            if (!File.Exists(path))
+                return;
+            var file = JsonConvert.DeserializeObject<SavedQueueFile>(File.ReadAllText(path));
+            var saved = file?.requests?.Where(r => r != null && !string.IsNullOrEmpty(r.uid)).ToList();
+            if (saved == null || saved.Count == 0)
+                return;
+            pendingRestore = saved;
+            Utilities.Log($"Found {saved.Count} saved request(s); they are restored when you next host a lobby.", Utilities.LogLevel.Info);
+        }
+        catch (Exception e)
+        {
+            Utilities.Log("Couldn't read the saved request queue: " + e.Message, Utilities.LogLevel.Warning);
+        }
+    }
+
+    // Writes the queue (and anything not restored yet, ahead of it) to disk. Main thread only.
+    private void saveQueue()
+    {
+        try
+        {
+            var file = new SavedQueueFile();
+            var queued = requestQueue.Select(r => r.uid).ToHashSet();
+            if (pendingRestore != null)
+                file.requests.AddRange(pendingRestore.Where(r => !queued.Contains(r.uid)));
+            file.requests.AddRange(requestQueue.Select(r => new SavedRequest
+            {
+                name = r.name ?? "",
+                uid = r.uid ?? "",
+                author = r.author ?? "",
+                workshopId = r.workshopId,
+                user = r.user ?? "",
+                requestId = r.requestId,
+                request = r.request
+            }));
+
+            string path = queueFilePath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            // Write a temp file and swap it in, so a crash mid-write never leaves a broken queue.
+            string temp = path + ".tmp";
+            File.WriteAllText(temp, JsonConvert.SerializeObject(file, Formatting.Indented));
+            if (File.Exists(path))
+                File.Replace(temp, path, null);
+            else
+                File.Move(temp, path);
+        }
+        catch (Exception e)
+        {
+            Utilities.Log("Couldn't save the request queue: " + e.Message, Utilities.LogLevel.Warning);
+        }
+    }
+
+    // Called when a level loads: once hosting, restore the saved queue (in the request order, so
+    // it never overtakes requests that are still being added).
+    private void restoreSavedQueueIfPending()
+    {
+        if (pendingRestore == null || restoreRunning || !Utilities.CanControlPlaylist()
+            || ZeepkistNetwork.CurrentLobby?.Playlist == null)
+            return;
+        restoreRunning = true;
+        string lobbyId = ZeepkistNetwork.CurrentLobby.ID;
+        pendingWorkshopRequests.Enqueue(() => restoreSavedQueue(lobbyId));
+        if (!processingWorkshopRequests)
+            processWorkshopRequests().Forget("Process workshop requests");
+    }
+
+    private async Task restoreSavedQueue(string lobbyId)
+    {
+        try
+        {
+            var saved = pendingRestore;
+            if (saved == null)
+                return;
+            bool stillHosting() => Utilities.CanControlPlaylist() && ZeepkistNetwork.CurrentLobby?.ID == lobbyId;
+            if (!stillHosting())
+                return;
+
+            string playingUid = LevelApi.CurrentLevel?.UID;
+            var inPlaylist = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
+            var keep = new List<SavedRequest>();
+            var dropped = new List<SavedRequest>();
+            // Saved requests (by saved id) that still have a track queued, playing or coming back.
+            var surviving = new HashSet<int>();
+            int played = 0;
+            foreach (var entry in saved)
+            {
+                // Requested again (or still queued): the newer entry stands.
+                if (requestQueue.Any(r => r.uid == entry.uid) || keep.Any(r => r.uid == entry.uid))
+                {
+                    surviving.Add(entry.requestId);
+                    continue;
+                }
+                // The level loading right now is that request, so it counts as played.
+                if (entry.uid == playingUid)
+                {
+                    played++;
+                    surviving.Add(entry.requestId);
+                    continue;
+                }
+                if (inPlaylist.Contains(entry.uid) || entry.workshopId != 0)
+                    keep.Add(entry);
+                else
+                    dropped.Add(entry);
+            }
+
+            // Make sure the workshop items of tracks that have to be added again still exist.
+            var missing = keep.Where(r => !inPlaylist.Contains(r.uid)).ToList();
+            if (missing.Count > 0 && Plugin.Instance.preDownloadEnabled.Value)
+            {
+                foreach (var item in missing.GroupBy(r => r.workshopId))
+                {
+                    bool ready = await WorkshopPreDownload.EnsureReady(item.Key, item.Select(r => r.uid).ToList());
+                    await MainThread.Switch();
+                    if (ready)
+                        continue;
+                    Utilities.Log($"Saved request(s) from workshop item {item.Key} couldn't be downloaded; dropping them.", Utilities.LogLevel.Warning);
+                    foreach (var entry in item)
+                    {
+                        keep.Remove(entry);
+                        dropped.Add(entry);
+                    }
+                }
+            }
+
+            // Left the lobby while downloading: try again in the next lobby hosted.
+            if (!stillHosting())
+                return;
+
+            int added = 0;
+            inPlaylist = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
+            var restored = new List<RequestQueue>();
+            var newGroupIds = new Dictionary<int, int>();
+            foreach (var entry in keep)
+            {
+                if (requestQueue.Any(r => r.uid == entry.uid))
+                    continue;
+                if (!inPlaylist.Contains(entry.uid))
+                {
+                    MultiplayerApi.AddLevelToPlaylist(new PlaylistItem(entry.uid, entry.workshopId, entry.name, entry.author), false);
+                    inPlaylist.Add(entry.uid);
+                    added++;
+                }
+                if (!newGroupIds.TryGetValue(entry.requestId, out int group))
+                    newGroupIds[entry.requestId] = group = ++lastRequestId;
+                restored.Add(new RequestQueue(entry.name, entry.uid, entry.user, group)
+                {
+                    author = entry.author ?? "",
+                    workshopId = entry.workshopId,
+                    request = entry.request
+                });
+                requestedUids.Add(entry.uid);
+            }
+
+            // Saved requests are older than anything that came in this session, so they go first.
+            requestQueue.InsertRange(0, restored);
+            pendingRestore = null;
+            if (added > 0)
+                asyncUpdateServerPlaylist().Forget("Update server playlist");
+
+            surviving.UnionWith(keep.Select(r => r.requestId));
+            refundDroppedRequests(dropped, surviving);
+            updateRequestQueueCount();
+
+            Utilities.Log($"Restored {restored.Count} saved request(s) ({added} added to the playlist again), dropped {dropped.Count}, {played} playing now.", Utilities.LogLevel.Info);
+            if (restored.Count > 0 || dropped.Count > 0)
+            {
+                string text = $"Restored {restored.Count} requested track(s) from last session";
+                if (dropped.Count > 0)
+                    text += $", {dropped.Count} no longer available";
+                Utilities.sendMessenger(text + ".", Plugin.Instance.messengerDuration.Value,
+                    dropped.Count > 0 ? Utilities.LogLevel.Warning : Utilities.LogLevel.Info);
+            }
+            if (restored.Count > 0)
+                onRequestAdded();
+        }
+        finally
+        {
+            restoreRunning = false;
+        }
+    }
+
+    // A dropped request is reported as refused through the usual status reply, so Streamer.bot can
+    // refund it and tell the viewer. A pack is only reported when none of its tracks came back.
+    private static void refundDroppedRequests(List<SavedRequest> dropped, HashSet<int> surviving)
+    {
+        foreach (var group in dropped.Where(r => r.request != null).GroupBy(r => r.requestId))
+        {
+            if (surviving.Contains(group.Key))
+                continue;
+            var request = group.First().request;
+            Utilities.Log($"Saved request from {request.User} ({group.First().name}) is no longer available; refusing it.", Utilities.LogLevel.Info);
+            var args = statusArgs(request, group.First().workshopId != 0 ? group.First().workshopId.ToString() : null);
+            args["trackName"] = group.First().name;
+            args["author"] = group.First().author;
+            sendStatus(request, args, false, "dropped");
+        }
+    }
+
+    // /w2p reset also forgets the saved queue that wasn't restored yet.
+    private void discardPendingRestore()
+    {
+        pendingRestore = null;
+    }
+}
