@@ -10,6 +10,12 @@ using ZeepSDK.UI;
 
 namespace Workshop2Playlist.UI;
 
+public enum WindowColorMode
+{
+    Theme,
+    Custom
+}
+
 /// <summary>
 /// The in-game requests window: the waiting count in its title and the waiting tracks, in play order.
 /// Drawn by ZeepSDK's Imui loop, which runs in Unity's Update, so everything here is on the main thread.
@@ -19,29 +25,53 @@ internal class RequestsWindow : IZeepGUIDrawer
     // Imui identifies a window by the title it was first drawn with; the shown title is set separately.
     private const string WindowId = "W2P track requests";
     private const string Title = "Track Requests";
-    private const string RectFile = "requests-window";
-    private const float DefaultWidth = 300f;
-    private const float DefaultHeight = 200f;
-    // Wait for the window to sit still this long before saving where it was moved to.
-    private const float SaveDelaySeconds = 1f;
+    private const string PositionFile = "requests-window";
+    // Wait for the window to sit still this long before saving a move or taking a resize.
+    private const float SettleSeconds = 0.75f;
 
     private readonly IModStorage storage;
-    // Where the window is and how big it is with the list showing (what gets saved).
-    private ImRect? savedRect;
-    private float listHeight;
+    // Saved top-left corner (Imui's Y axis points up, so the top is Y + H).
+    private Vector2? savedTopLeft;
+    // The size (with the list showing) last taken from or written to the width/height settings.
+    private Vector2 appliedSize = new Vector2(-1f, -1f);
+    private bool? lastShowList;
     private ImRect lastRect;
     private float lastRectChange = -1f;
     private bool failedOnce;
 
+    // The theme's colors as last drawn, for "Copy theme colors".
+    private Color32 themeBackground = new Color32(20, 20, 26, 255);
+    private Color32 themeTitleBar = new Color32(41, 41, 51, 255);
+    private Color32 themeText = new Color32(255, 255, 255, 255);
+
     public RequestsWindow(IModStorage storage)
     {
         this.storage = storage;
-        savedRect = LoadRect();
-        listHeight = savedRect?.H ?? DefaultHeight;
+        savedTopLeft = LoadPosition();
+    }
+
+    /// <summary>Copies the current theme's colors into the custom colors and switches to them.</summary>
+    public void CopyThemeColors()
+    {
+        var plugin = Plugin.Instance;
+        plugin.requestsWindowBackgroundColor.Value = Opaque(themeBackground);
+        plugin.requestsWindowTitleBarColor.Value = Opaque(themeTitleBar);
+        plugin.requestsWindowTextColor.Value = Opaque(themeText);
+        plugin.requestsWindowColorMode.Value = WindowColorMode.Custom;
+    }
+
+    private static Color Opaque(Color32 color)
+    {
+        color.a = 255;
+        return color;
     }
 
     public void OnZeepGUI(ImGui gui)
     {
+        themeBackground = gui.Style.Window.Box.BackColor;
+        themeTitleBar = gui.Style.Window.TitleBar.BackColor;
+        themeText = gui.Style.Text.Color;
+
         var plugin = Plugin.Instance;
         if (plugin == null || Plugin.Core == null || !plugin.requestsWindowEnabled.Value || !Utilities.CanControlPlaylist())
             return;
@@ -52,7 +82,7 @@ internal class RequestsWindow : IZeepGUIDrawer
 
         // Opacity only applies to the backgrounds; text stays solid.
         byte alpha = (byte)Mathf.RoundToInt(Mathf.Clamp01(plugin.requestsWindowOpacity.Value) * 255f);
-        bool customColors = plugin.requestsWindowCustomColors.Value;
+        bool customColors = plugin.requestsWindowColorMode.Value == WindowColorMode.Custom;
         var box = gui.Style.Window.Box;
         var titleBar = gui.Style.Window.TitleBar;
         if (customColors)
@@ -62,6 +92,11 @@ internal class RequestsWindow : IZeepGUIDrawer
             titleBar.FrontColor = plugin.requestsWindowTextColor.Value;
         }
         box.BackColor.a = alpha;
+        // Imui rounds the title bar and clips the content to the same corners.
+        float radius = plugin.requestsWindowCornerRadius.Value;
+        if (!showList)
+            radius = Math.Min(radius, ImWindow.GetTitleBarHeight(gui) / 2f);
+        box.BorderRadius = new ImRectRadius(radius);
         box.BorderColor.a = (byte)Math.Min((int)box.BorderColor.a, alpha);
         titleBar.BackColor.a = alpha;
         titleBar.FrontColor.a = 255;
@@ -74,17 +109,16 @@ internal class RequestsWindow : IZeepGUIDrawer
         {
             // Without the list only the title bar shows, so there is nothing to resize.
             var flags = ImWindowFlag.NoCloseButton | (showList ? ImWindowFlag.None : ImWindowFlag.NoResizing);
-            gui.BeginWindow(WindowId, savedRect ?? DefaultRect(gui), flags);
+            gui.BeginWindow(WindowId, InitialRect(gui, showList), flags);
             try
             {
                 if (gui.WindowManager.TryGetDrawingWindowId(out uint id))
                 {
                     ref ImWindowState state = ref gui.WindowManager.GetWindowState(id);
                     state.Title = TitleText(requests.Count, Plugin.Core.requestsPaused);
-                    FitHeight(gui, ref state, showList);
+                    UpdateSize(gui, ref state, showList);
                     if (showList)
                         DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor);
-                    TrackRect(state.Rect, showList);
                 }
             }
             catch (Exception e)
@@ -103,21 +137,74 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
     }
 
-    // With the list off the window shrinks to its title bar; turning it back on restores the height.
-    // The top edge stays where it is either way (Imui's Y axis points up).
-    private void FitHeight(ImGui gui, ref ImWindowState state, bool showList)
+    // Only used the first time the window is drawn: the saved position (top right by default)
+    // and the size from the settings.
+    private ImRect InitialRect(ImGui gui, bool showList)
     {
+        var plugin = Plugin.Instance;
+        float width = plugin.requestsWindowWidth.Value;
+        float height = showList ? plugin.requestsWindowHeight.Value : ImWindow.GetTitleBarHeight(gui);
+        ImRect screen = gui.Canvas.SafeScreenRect;
+        Vector2 topLeft = savedTopLeft ?? new Vector2(screen.X + screen.W - width - 20f, screen.Y + screen.H - 120f);
+        return new ImRect(topLeft.x, topLeft.y - height, width, height);
+    }
+
+    // Keeps the window size and the width/height settings in step: a changed setting resizes the
+    // window, and a resize by its corner is written back to the settings once it's done. With the
+    // list off the window shrinks to its title bar. The top edge stays put either way.
+    private void UpdateSize(ImGui gui, ref ImWindowState state, bool showList)
+    {
+        var plugin = Plugin.Instance;
+        var configured = new Vector2(plugin.requestsWindowWidth.Value, plugin.requestsWindowHeight.Value);
         float titleHeight = ImWindow.GetTitleBarHeight(gui);
-        if (showList && state.Rect.H > titleHeight + 1f)
+        float now = Time.unscaledTime;
+
+        bool settingsChanged = configured != appliedSize;
+        bool listToggled = lastShowList != showList;
+        lastShowList = showList;
+        if (settingsChanged || listToggled)
         {
-            // Showing the list at whatever height the user resized it to.
-            listHeight = state.Rect.H;
+            appliedSize = configured;
+            SetSize(ref state, configured.x, showList ? configured.y : titleHeight);
+        }
+        else if (!showList && !Mathf.Approximately(state.Rect.H, titleHeight))
+        {
+            SetSize(ref state, appliedSize.x, titleHeight);
+        }
+
+        // Wait until the window stops changing, then save a move or take a resize.
+        if (!state.Rect.Equals(lastRect))
+        {
+            lastRect = state.Rect;
+            lastRectChange = now;
             return;
         }
-        float height = showList ? Math.Max(listHeight, ImWindow.MIN_HEIGHT) : titleHeight;
-        if (Mathf.Approximately(state.Rect.H, height))
+        if (lastRectChange < 0f || now - lastRectChange < SettleSeconds)
             return;
+        lastRectChange = -1f;
+
+        var topLeft = new Vector2(state.Rect.X, state.Rect.Top);
+        if (savedTopLeft != topLeft)
+        {
+            savedTopLeft = topLeft;
+            SavePosition(topLeft);
+        }
+        var size = new Vector2(state.Rect.W, showList ? state.Rect.H : appliedSize.y);
+        if (size != appliedSize)
+        {
+            plugin.requestsWindowWidth.Value = Mathf.RoundToInt(size.x);
+            plugin.requestsWindowHeight.Value = Mathf.RoundToInt(size.y);
+            // The settings may have clamped or rounded it: show what was saved.
+            appliedSize = new Vector2(plugin.requestsWindowWidth.Value, plugin.requestsWindowHeight.Value);
+            SetSize(ref state, appliedSize.x, showList ? appliedSize.y : titleHeight);
+            lastRect = state.Rect;
+        }
+    }
+
+    private static void SetSize(ref ImWindowState state, float width, float height)
+    {
         float top = state.Rect.Top;
+        state.Rect.W = width;
         state.Rect.H = height;
         state.Rect.Y = top - height;
     }
@@ -156,49 +243,21 @@ internal class RequestsWindow : IZeepGUIDrawer
         return new ImRect(content.X, content.Top - (index + 1) * rowHeight, content.W, rowHeight);
     }
 
-    // Top right, below the game's own top bar; the user can move and resize it from there.
-    private static ImRect DefaultRect(ImGui gui)
-    {
-        ImRect screen = gui.Canvas.SafeScreenRect;
-        float width = Math.Min(DefaultWidth, screen.W);
-        float height = Math.Min(DefaultHeight, screen.H);
-        return new ImRect(screen.X + screen.W - width - 20f, screen.Y + screen.H - height - 120f, width, height);
-    }
-
-    // Remembers where the user moved or resized the window, saved once it stops changing. The
-    // saved size is always the one with the list showing.
-    private void TrackRect(ImRect rect, bool showList)
-    {
-        if (!showList)
-            rect = new ImRect(rect.X, rect.Top - listHeight, rect.W, listHeight);
-        float now = Time.unscaledTime;
-        if (!rect.Equals(lastRect))
-        {
-            lastRect = rect;
-            lastRectChange = now;
-            return;
-        }
-        if (lastRectChange >= 0f && now - lastRectChange >= SaveDelaySeconds)
-        {
-            lastRectChange = -1f;
-            if (!savedRect.HasValue || !savedRect.Value.Equals(rect))
-            {
-                savedRect = rect;
-                SaveRect(rect);
-            }
-        }
-    }
-
-    private ImRect? LoadRect()
+    private Vector2? LoadPosition()
     {
         try
         {
-            if (!storage.JsonFileExists(RectFile))
+            if (!storage.JsonFileExists(PositionFile))
                 return null;
-            var values = storage.LoadFromJson<float[]>(RectFile);
-            if (values == null || values.Length != 4 || values[2] < ImWindow.MIN_WIDTH || values[3] < ImWindow.MIN_HEIGHT)
+            var values = storage.LoadFromJson<float[]>(PositionFile);
+            if (values == null)
                 return null;
-            return new ImRect(values[0], values[1], values[2], values[3]);
+            if (values.Length == 2)
+                return new Vector2(values[0], values[1]);
+            // Earlier test builds saved the whole rect (x, y, width, height).
+            if (values.Length == 4)
+                return new Vector2(values[0], values[1] + values[3]);
+            return null;
         }
         catch (Exception e)
         {
@@ -207,11 +266,11 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
     }
 
-    private void SaveRect(ImRect rect)
+    private void SavePosition(Vector2 topLeft)
     {
         try
         {
-            storage.SaveToJson(RectFile, new[] { rect.X, rect.Y, rect.W, rect.H });
+            storage.SaveToJson(PositionFile, new[] { topLeft.x, topLeft.y });
         }
         catch (Exception e)
         {
