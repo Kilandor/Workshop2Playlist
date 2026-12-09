@@ -157,7 +157,8 @@ public class W2PCore
         {
             Utilities.Log("No Steam Workshop or zeepki.st link in request: "+workshopUrl, Utilities.LogLevel.Error);
             Utilities.sendMessenger("Invalid workshop or zeepki.st link.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
-            argsObj["reason"] = "invalid";
+            // With search turned off, only a link will do, and the reply should say so.
+            argsObj["reason"] = Plugin.Instance.searchRequestsEnabled.Value ? "invalid" : "linkOnly";
             sendRedemptionFailure();
             return false;
         }
