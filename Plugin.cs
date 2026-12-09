@@ -85,6 +85,7 @@ public class Plugin : BaseUnityPlugin
         ChatCommandApi.RegisterLocalChatCommand<NextRequestQueue>();
         ChatCommandApi.RegisterLocalChatCommand<ToggleShuffle>();
         ChatCommandApi.RegisterLocalChatCommand<PauseRequests>();
+        ChatCommandApi.RegisterLocalChatCommand<RestoreRequests>();
 #if DEBUG
         ChatCommandApi.RegisterLocalChatCommand<SelfTestCommand>();
 #endif
@@ -92,6 +93,7 @@ public class Plugin : BaseUnityPlugin
         // Restored the first time a level loads while hosting.
         Core.loadSavedQueue();
         RacingApi.LevelLoaded += Core.levelLoaded;
+        ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom += Core.onCreatedLobby;
         ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
         //Register Events
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction += OnStreamerbotUDPEvent;
@@ -108,6 +110,7 @@ public class Plugin : BaseUnityPlugin
     private void OnDestroy()
     {
         RacingApi.LevelLoaded -= Core.levelLoaded;
+        ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom -= Core.onCreatedLobby;
         ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
         if (requestsWindow != null)
@@ -157,8 +160,8 @@ public class Plugin : BaseUnityPlugin
             "Download requested tracks before adding them to the playlist.");
         searchRequestsEnabled = Bind("2. Requests", "Search by name", true,
             "Requests without a link search for a track by name, \"name by author\" or \"by author\". Only a search that finds exactly one track is added; otherwise it's refunded.");
-        restoreQueueEnabled = Bind("2. Requests", "Restore after restart", true,
-            "Save waiting requests and bring them back the next time you host, adding any missing tracks to the playlist again.");
+        restoreQueueEnabled = Bind("2. Requests", "Auto-restore in new lobbies", true,
+            "Waiting requests are always saved. When you create a lobby, bring them back on their own, adding missing tracks to the playlist again. Anywhere else, or with this off, use /w2p restore.");
 
         // 3. Limits
         maxRequestsPerUser = Bind("3. Limits", "Max requests per user", 0,
