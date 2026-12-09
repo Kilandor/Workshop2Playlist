@@ -497,9 +497,14 @@ public class CPHInline
     {
         JObject config = LoadConfig();
         bool pause = (string)config["rewardMethod"] == "pause";
+        // A reward setup is still asking the limits for stays closed until they're all answered.
+        JObject setup = SetupState();
+        string configuring = on && (bool?)setup["matchWhenDone"] == true ? (string)setup["rewardId"] : null;
         var failures = new List<string>();
         foreach (var property in ((JObject)config["rewards"]).Properties())
         {
+            if (property.Name == configuring)
+                continue;
             string problem = SetRewardState(property.Name, on, pause);
             if (problem != null)
                 failures.Add(RewardTitle(property.Name, (JObject)property.Value) + " (" + problem + ")");
