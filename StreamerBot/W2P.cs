@@ -38,21 +38,29 @@ public class CPHInline
     private const string TriggerCategory = "Workshop2Playlist";
     private const int ProtocolVersion = 2;
 
-    // Platforms. Each one's request action is turned on or off by setup (see ApplyPlatforms).
+    // Platforms. Each one's actions are turned on or off with it by setup (see ApplyPlatforms).
+    // Optional actions (off in the import, for the streamer to turn on) are only turned off with
+    // their platform, never on.
     private const string Twitch = "twitch";
     private const string Altstream = "altstream";
     private static readonly Dictionary<string, string[]> PlatformActions = new Dictionary<string, string[]>
     {
-        { Twitch, new[] { "AddWorkshopItem" } },
+        { Twitch, new[] { "AddWorkshopItem - Twitch", "Stream Online Disable Rewards - Twitch" } },
         { Altstream, new[] { "AddWorkshopItem - AltStream" } },
+    };
+    private static readonly Dictionary<string, string[]> OptionalPlatformActions = new Dictionary<string, string[]>
+    {
+        { Twitch, new[] { "AddWorkshopItem Command - Twitch" } },
+        { Altstream, new[] { "W2P Chat Commands - AltStream" } },
     };
 
     // The Alt-Stream integration's code action, and the prefix of Alt-Stream reward keys in
     // w2p_config's "rewards" (Twitch rewards are keyed by their plain reward id).
     private const string AltstreamApi = "Altstream API";
     private const string AltstreamKeyPrefix = "altstream:";
-    // Request "source" for an Alt-Stream redeem; the mod sends it back with the result.
+    // Request "source" for an Alt-Stream redeem or chat command; the mod sends it back with the result.
     private const string AltstreamRewardSource = "altstreamReward";
+    private const string AltstreamCommandSource = "altstreamCommand";
 
     // Chat replies, keyed by the reason codes the mod sends. {refund} becomes
     // " You have been refunded." when a channel point redeem was refunded. {query} is what the
@@ -197,19 +205,73 @@ public class CPHInline
         }
 
         JObject payload = RequestPayload(AltstreamRewardSource, Arg("UserInput"));
-        string authorId = Arg("AuthorId");
-        payload["user"] = new JObject
-        {
-            // Prefixed, so an Alt-Stream id can never count against a Twitch viewer's limit.
-            ["id"] = authorId != "" ? AltstreamKeyPrefix + authorId : "",
-            ["login"] = Arg("ChannelName"),
-            ["name"] = user
-        };
+        payload["user"] = AltstreamUser(user);
         payload["rewardId"] = rewardId;
         payload["redemptionId"] = redemptionId;
         payload["options"] = RewardOptions(reward);
         WatchRedemption(Altstream, rewardId, redemptionId, user);
         SendToMod(payload);
+        return true;
+    }
+
+    // The Alt-Stream viewer for a request. The id is prefixed, so an Alt-Stream id can never count
+    // against a Twitch viewer's limit. (A redeem's viewer may come as FromId instead of AuthorId.)
+    private JObject AltstreamUser(string name)
+    {
+        string id = FirstNonEmpty(Arg("AuthorId"), Arg("FromId"));
+        return new JObject
+        {
+            ["id"] = id != "" ? AltstreamKeyPrefix + id : "",
+            ["login"] = Arg("ChannelName"),
+            ["name"] = name
+        };
+    }
+
+    // Alt-Stream "Message Received": the same chat commands as the Twitch ones, with the same
+    // permissions. Streamer.bot's own commands don't see Alt-Stream chat. Off in the import.
+    public bool OnAltstreamChat()
+    {
+        if (!PlatformOn(LoadConfig(), Altstream) || ArgBool("IsBot"))
+            return true;
+        string text = Arg("Text").Trim();
+        if (!text.StartsWith("!", StringComparison.Ordinal))
+            return true;
+        int space = text.IndexOf(' ');
+        string command = (space < 0 ? text : text.Substring(0, space)).ToLowerInvariant();
+        string rest = space < 0 ? "" : text.Substring(space + 1).Trim();
+        bool moderator = ArgBool("Broadcaster") || ArgBool("Moderator");
+        bool supporter = moderator || ArgBool("ChannelSubscriber");
+        string user = FirstNonEmpty(Arg("DisplayName"), Arg("ChannelName"));
+        // For SendControl, which reads the Twitch-style "user" argument.
+        args["user"] = user;
+
+        switch (command)
+        {
+            case "!w2ptoggle": case "!toggletrackrequest": case "!ttr":
+                return !moderator || RewardsToggle();
+            case "!w2penable": case "!enabletrackrequest": case "!etr":
+                return !moderator || RewardsOn();
+            case "!w2pdisable": case "!disabletrackrequest": case "!dtr":
+                return !moderator || RewardsOff();
+            case "!w2pnext":
+                return !supporter || QueueNext();
+            case "!w2ppause":
+                return !supporter || QueuePause();
+            case "!w2pskip":
+                return !moderator || QueueSkip();
+            case "!w2preset":
+                return !moderator || QueueReset();
+            case "!w2pshuffle":
+                return !moderator || ToggleShuffle();
+            case "!w2ptr":
+                if (moderator && rest != "")
+                {
+                    JObject payload = RequestPayload(AltstreamCommandSource, rest);
+                    payload["user"] = AltstreamUser(user);
+                    SendToMod(payload);
+                }
+                return true;
+        }
         return true;
     }
 
@@ -1388,7 +1450,7 @@ public class CPHInline
     // Which platform a request came from, by the "source" the mod sends back.
     private static string SourcePlatform(string source)
     {
-        return source == AltstreamRewardSource ? Altstream : Twitch;
+        return source == AltstreamRewardSource || source == AltstreamCommandSource ? Altstream : Twitch;
     }
 
     private static bool PlatformOn(JObject config, string platform)
@@ -1401,7 +1463,7 @@ public class CPHInline
         return CPH.ActionExists(AltstreamApi);
     }
 
-    // Turns each platform's request action on or off to match w2p_config.
+    // Turns each platform's actions on or off to match w2p_config. Optional ones are only turned off.
     private void ApplyPlatforms(JObject config)
     {
         foreach (var pair in PlatformActions)
@@ -1416,6 +1478,11 @@ public class CPHInline
                 else
                     CPH.DisableAction(action);
             }
+            if (on)
+                continue;
+            foreach (string action in OptionalPlatformActions[pair.Key])
+                if (CPH.ActionExists(action))
+                    CPH.DisableAction(action);
         }
     }
 
@@ -1442,7 +1509,10 @@ public class CPHInline
             lock (AltstreamLock)
             {
                 foreach (var pair in arguments)
+                {
+                    args[pair.Key] = pair.Value;
                     CPH.SetArgument(pair.Key, pair.Value);
+                }
                 return CPH.ExecuteMethod(AltstreamApi, method);
             }
         }

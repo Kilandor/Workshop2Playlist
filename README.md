@@ -41,6 +41,7 @@ Alt-Stream redeems work through the [Alt-Stream Streamer.bot integration](https:
 3. Go to Actions, open **AddWorkshopItem - AltStream** (group **Workshop2Playlist - AltStream**), and check it has the trigger **Custom > Altstream > Redemption Received**. If it doesn't, right-click Triggers and add it.
 4. Run **\*\* W2P Setup** again, choose **Platforms** and turn **Alt-Stream** on. Turn **Twitch** off there if you don't use it.
 5. Choose **Add a reward**, then **Alt-Stream**, and type the reward's name exactly as it's named on Alt-Stream. Then answer its limits.
+6. Optional: to use the same chat commands (**!ttr**, **!w2pnext** and the rest) in Alt-Stream chat, turn on **W2P Chat Commands - AltStream** and give it the trigger **Custom > Altstream > Message Received**. They have the same permissions as on Twitch.
 
 Streamer.bot can't turn Alt-Stream rewards on or off, so while requests are off (**!ttr**), Alt-Stream redeems are refunded with a chat message instead. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
 

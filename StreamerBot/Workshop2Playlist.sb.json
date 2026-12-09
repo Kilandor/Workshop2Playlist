@@ -71,7 +71,7 @@
         "enabled": true,
         "excludeFromHistory": false,
         "excludeFromPending": false,
-        "name": "AddWorkshopItem",
+        "name": "AddWorkshopItem - Twitch",
         "group": "Workshop2Playlist - Twitch",
         "alwaysRun": false,
         "randomAction": false,
@@ -132,12 +132,41 @@
         "collapsedGroups": []
       },
       {
+        "id": "758bb883-8cee-4e88-9ee0-1a6bdc4bdfc0",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": false,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "W2P Chat Commands - AltStream",
+        "group": "Workshop2Playlist - AltStream",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnAltstreamChat",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "f7818680-bf49-4d9f-875a-be295805fd11",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
         "id": "da7b26d9-ec3c-489c-8a3b-a67472b0960a",
         "queue": "00000000-0000-0000-0000-000000000000",
         "enabled": false,
         "excludeFromHistory": false,
         "excludeFromPending": false,
-        "name": "AddWorkshopItem - Tip/Command",
+        "name": "AddWorkshopItem - Tip",
         "group": "Workshop2Playlist",
         "alwaysRun": false,
         "randomAction": false,
@@ -150,7 +179,37 @@
             "type": 1201,
             "enabled": true,
             "exclusions": []
-          },
+          }
+        ],
+        "subActions": [
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnExtraRequest",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "a36c77cd-b7a9-40d9-9378-37b9afcf549f",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "a8a6c897-dcbe-4ffb-8320-68f50fe4138b",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": false,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "AddWorkshopItem Command - Twitch",
+        "group": "Workshop2Playlist - Twitch",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
           {
             "commandId": "da126b39-c56d-42cd-89b4-1674743e7b64",
             "id": "08aed5d4-1b17-4443-bc47-9381d18e0807",
@@ -166,7 +225,7 @@
             "runOnUiThread": false,
             "saveResultToVariable": false,
             "saveToVariable": null,
-            "id": "a36c77cd-b7a9-40d9-9378-37b9afcf549f",
+            "id": "43e48425-d5af-4988-a363-e50960c039d8",
             "weight": 0.0,
             "type": 99998,
             "parentId": null,
@@ -602,12 +661,6 @@
             "type": 706,
             "enabled": true,
             "exclusions": []
-          },
-          {
-            "id": "199b9053-2fc0-4530-86b7-f609c40e2efd",
-            "type": 154,
-            "enabled": true,
-            "exclusions": []
           }
         ],
         "subActions": [
@@ -629,6 +682,53 @@
             "saveResultToVariable": false,
             "saveToVariable": null,
             "id": "e4ad39dc-3ea4-4a9d-b182-d30e475dfba6",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "dcef289d-a523-40a6-8844-cdc40934ad1b",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "Stream Online Disable Rewards - Twitch",
+        "group": "Workshop2Playlist - Twitch",
+        "alwaysRun": true,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "id": "199b9053-2fc0-4530-86b7-f609c40e2efd",
+            "type": 154,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "value": "5000",
+            "maxValue": null,
+            "random": false,
+            "id": "cdacc0dd-60fe-4967-b296-e3e34e9f0b13",
+            "weight": 0.0,
+            "type": 1002,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnStartup",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "879facda-e97b-4be6-b736-07d94f2ac7e0",
             "weight": 0.0,
             "type": 99998,
             "parentId": null,
@@ -751,7 +851,7 @@
         "caseSensitive": false,
         "globalCooldown": 0,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -776,7 +876,7 @@
         "caseSensitive": false,
         "globalCooldown": 10,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -803,7 +903,7 @@
         "caseSensitive": false,
         "globalCooldown": 60,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -828,7 +928,7 @@
         "caseSensitive": false,
         "globalCooldown": 0,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -853,7 +953,7 @@
         "caseSensitive": false,
         "globalCooldown": 0,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -878,7 +978,7 @@
         "caseSensitive": false,
         "globalCooldown": 10,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -903,7 +1003,7 @@
         "caseSensitive": false,
         "globalCooldown": 0,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -928,7 +1028,7 @@
         "caseSensitive": false,
         "globalCooldown": 0,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
@@ -953,7 +1053,7 @@
         "caseSensitive": false,
         "globalCooldown": 0,
         "userCooldown": 0,
-        "group": "Workshop2Playlist",
+        "group": "Workshop2Playlist - Twitch",
         "grantType": 0,
         "permittedUsers": [],
         "permittedGroups": [
