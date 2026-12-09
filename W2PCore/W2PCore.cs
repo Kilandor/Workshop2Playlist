@@ -35,7 +35,7 @@ public class RequestQueue
         requestId = requestGroup;
     }
 }
-public class W2PCore
+public partial class W2PCore
 {
     List<RequestQueue> requestQueue = new List<RequestQueue>();
     // The waiting requests, in play order. Read on the main thread only.
@@ -310,11 +310,14 @@ public class W2PCore
                             request = request
                         });
                         requestedUids.Add(uid);
+                        // Requested again: this request replaces any saved copy of the track.
+                        retireSavedRequest(uid);
 
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
                         lastAuthor = author;
                         lastTrack = name;
                     }
+                    saveQueue();
                     
                     if(levels.Count > 1)
                         Utilities.sendMessenger("Added "+levels.Count+" tracks by "+lastAuthor+" to the playlist.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
@@ -709,15 +712,26 @@ public class W2PCore
     // The server rejects playlist changes that come too close together ("Tried to change playlist
     // again too fast"), which silently drops the change. Space W2P's next-level changes out from
     // the last playlist change; if one is waiting, the latest choice is what gets sent.
-    private const float PlaylistChangeGapSeconds = 3f;
+    // The server's limit is 3s; the extra half second covers lag between the client and the server.
+    private const float PlaylistChangeGapSeconds = 3.5f;
     private static float lastPlaylistChangeTime = -100f;
+    // Seconds since startup, readable from any thread (a playlist send may not be on the main one).
+    private static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    internal static float clockNow => (float)clock.Elapsed.TotalSeconds;
+    internal static float secondsSincePlaylistSent => clockNow - lastPlaylistChangeTime;
+
+    /// <summary>Any playlist change sent to the server, by W2P or anything else (PlaylistSendPatch).</summary>
+    internal static void notePlaylistSent()
+    {
+        lastPlaylistChangeTime = clockNow;
+    }
     private bool nextLevelSendScheduled;
 
     // A playlist change was just sent. It carries the full current state, so any queued resync is no
     // longer needed; a change from anything but the resync itself also resets the retry count.
     internal static void markPlaylistChanged(bool fromResync = false)
     {
-        lastPlaylistChangeTime = UnityEngine.Time.unscaledTime;
+        lastPlaylistChangeTime = clockNow;
         resyncQueued = false;
         resyncToken++;
         if (!fromResync)
@@ -780,7 +794,7 @@ public class W2PCore
 
     private void sendDesiredNextLevel()
     {
-        float wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime;
+        float wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - clockNow;
         if (wait > 0f)
         {
             if (!nextLevelSendScheduled)
@@ -812,8 +826,12 @@ public class W2PCore
     // The host accepted the playlist menu with their own next level this round.
     private bool hostPickedThisRound;
 
+    // Counts the host accepting the playlist menu, so a restore can tell the host changed the playlist.
+    private int hostPlaylistAccepts;
+
     internal void onHostAcceptedPlaylist()
     {
+        hostPlaylistAccepts++;
         var lobby = ZeepkistNetwork.CurrentLobby;
         int next = lobby.NextPlaylistIndex;
         if (relineAfterAccept)
@@ -842,7 +860,8 @@ public class W2PCore
         desiredNextUid = null;
     }
 
-    public static async Task asyncUpdateServerPlaylist()
+    // True once the playlist went out; false if the host could no longer change it.
+    public static async Task<bool> asyncUpdateServerPlaylist()
     {
         // Ensure only one call runs at a time
         await updatePlaylistQueue.WaitAsync();
@@ -854,17 +873,18 @@ public class W2PCore
             // Recheck after each wait: another change (e.g. the host accepting the menu) may have
             // gone out meanwhile and restarted the gap.
             float wait;
-            while ((wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - UnityEngine.Time.unscaledTime) > 0f)
+            while ((wait = lastPlaylistChangeTime + PlaylistChangeGapSeconds - clockNow) > 0f)
             {
                 await Task.Delay(TimeSpan.FromSeconds(wait));
                 await MainThread.Switch();
             }
             if (!Utilities.CanControlPlaylist())
-                return;
+                return false;
             MultiplayerApi.UpdateServerPlaylist();
             markPlaylistChanged();
             // The delay zeepkist has for playlist updates is around 3 seconds
             await Task.Delay(5000); 
+            return true;
         }
         finally
         {
@@ -878,6 +898,7 @@ public class W2PCore
         desiredNextUid = null;
         relineAfterAccept = false;
         hostPickedThisRound = false;
+        restoreSavedQueueIfPending();
 
         if((requestQueue.Count == 0 && !autoQueueActive) || !Utilities.CanControlPlaylist() || LevelApi.CurrentLevel == null)
             return;
@@ -949,6 +970,8 @@ public class W2PCore
             return;
         RequestQueue request = requestQueue[index];
         requestQueue.RemoveAt(index);
+        // Removed on purpose: a saved copy (a restore still checking its tracks) mustn't bring it back.
+        retireSavedRequest(request.uid);
         updateRequestQueueCount();
         Utilities.Log($"{request.name} removed from the playlist; dropped from the request queue.", Utilities.LogLevel.Info);
         Utilities.sendMessenger($"Removed {request.name} from the request queue.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
@@ -1039,6 +1062,8 @@ public class W2PCore
         {
             ["queueCount"] = requestQueue.Count
         };
+        // Every change to the queue ends up here, so this is where it's saved.
+        saveQueue();
 
         var queueCountPayload = new JObject
         {
@@ -1058,6 +1083,7 @@ public class W2PCore
         finishAutoQueue();
         requestQueue.Clear();
         requestedUids.Clear();
+        discardPendingRestore();
         autoQueuePaused = false;
         updateRequestQueueCount();
         Utilities.sendMessenger("Request queue reset.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
@@ -1105,6 +1131,8 @@ public class W2PCore
             }
 
             requestQueue.RemoveAt(0);
+            // Skipped on purpose: a saved copy (a restore still checking its tracks) mustn't bring it back.
+            retireSavedRequest(request.uid);
             updateRequestQueueCount();
             Utilities.sendMessenger($"Skipped {request.name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
 
