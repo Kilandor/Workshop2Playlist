@@ -725,7 +725,7 @@ function parseZeepLevel(string $filePath): ?array
         return [
             'UID'        => $parsed['level']['UID'],
             'Author'     => $parsed['author']['name'] ?? 'Unknown',
-            'AuthorTime' => $legit && is_numeric($time) && $time > 0 ? (float) $time : null,
+            'AuthorTime' => $legit && is_numeric($time) && $time > 0 && is_finite((float) $time) ? (float) $time : null,
         ];
     }
 
@@ -739,7 +739,8 @@ function parseZeepLevel(string $filePath): ?array
     $medals = isset($lines[2]) ? str_getcsv(trim($lines[2])) : [];
     $time   = $medals[0] ?? null;
     $gold   = $medals[1] ?? null;
-    $valid  = is_numeric($time) && is_numeric($gold) && (float) $time > 0 && (float) $gold > 0;
+    $valid  = is_numeric($time) && is_numeric($gold) && (float) $time > 0 && (float) $gold > 0
+        && is_finite((float) $time);
     return ['UID' => $parts[2], 'Author' => $parts[1], 'AuthorTime' => $valid ? (float) $time : null];
 }
 
