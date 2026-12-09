@@ -207,9 +207,9 @@ public class Plugin : BaseUnityPlugin
             "Hide the window while no requests are waiting.");
         requestsWindowNearRoundEnd = Bind("5. Requests window", "Show only near round end", false,
             "Show the window only near the end of a round, and between rounds.");
-        requestsWindowRoundEndSeconds = Bind("5. Requests window", "Round end seconds", 30,
+        requestsWindowRoundEndSeconds = Bind("5. Requests window", "Show only near round end seconds", 30,
             "With \"Show only near round end\" on, the window shows once the round timer is below this many seconds.",
-            new AcceptableValueRange<int>(1, 3600));
+            new AcceptableValueRange<int>(1, 3600), renamedFrom: ("5. Requests window", "Round end seconds"));
         requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
             "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
             new AcceptableValueRange<float>(0.1f, 1f));

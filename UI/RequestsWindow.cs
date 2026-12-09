@@ -186,7 +186,7 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
     }
 
-    // With "Show only near round end" on, true once the round timer is below "Round end seconds".
+    // With "Show only near round end" on, true once the round timer is below its seconds setting.
     // Also true when there's no running timer (between rounds), so the window is up while the next
     // track loads. Always true with the option off.
     private static bool NearRoundEnd(bool enabled, int underSeconds)
