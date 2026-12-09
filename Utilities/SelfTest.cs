@@ -567,23 +567,35 @@ internal static class SelfTest
 
     // Queues a request as Streamer.bot would (without redemption ids, so nothing is refunded)
     // and waits until it has been processed. A request that doesn't finish stops the test.
+    // A backend or network failure (refused as "error": a timeout, a 5xx) has nothing to do with
+    // what is being tested, so the request is tried again a couple of times before it counts.
+    private const int RequestAttempts = 3;
+    private const int RetryDelayMs = 3000;
+
     private static async Task AddRequest(string url, Action<RequestInfo> options = null)
     {
-        await MainThread.Switch();
-        EnsureLobby();
-        var request = RequestInfo.Local(TestUser);
-        options?.Invoke(request);
-        W2PCore.debugLastRefusal = null;
-        Plugin.Core.queueWorkshopItem(url, request);
-        var deadline = DateTime.UtcNow.AddSeconds(RequestTimeoutSeconds);
-        do
+        for (int attempt = 1; ; attempt++)
         {
-            await Task.Delay(250);
             await MainThread.Switch();
-        } while (Plugin.Core.debugBusy && DateTime.UtcNow < deadline);
-        if (Plugin.Core.debugBusy)
-            throw new AbortTest($"request still processing after {RequestTimeoutSeconds}s: {url}");
-        EnsureLobby();
+            EnsureLobby();
+            var request = RequestInfo.Local(TestUser);
+            options?.Invoke(request);
+            W2PCore.debugLastRefusal = null;
+            Plugin.Core.queueWorkshopItem(url, request);
+            var deadline = DateTime.UtcNow.AddSeconds(RequestTimeoutSeconds);
+            do
+            {
+                await Task.Delay(250);
+                await MainThread.Switch();
+            } while (Plugin.Core.debugBusy && DateTime.UtcNow < deadline);
+            if (Plugin.Core.debugBusy)
+                throw new AbortTest($"request still processing after {RequestTimeoutSeconds}s: {url}");
+            EnsureLobby();
+            if (W2PCore.debugLastRefusal != "error" || attempt == RequestAttempts)
+                return;
+            Log($"Backend error for {url}; trying again ({attempt + 1}/{RequestAttempts}).", Utilities.LogLevel.Warning);
+            await Task.Delay(RetryDelayMs);
+        }
     }
 
     private static async Task OnMain(Action action)
