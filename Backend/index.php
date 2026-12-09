@@ -11,7 +11,8 @@
  * Response: { status, code, levels: [ {UID, WorkshopID, Name, Author, AuthorTime, CreatedAt, Hash}, ... ], source }
  * where source is "graphql" or "steamcmd", with "-cache" appended when served from cache.
  * AuthorTime is the author medal time in seconds, CreatedAt the workshop upload time (ISO 8601)
- * and Hash the level's zeepki.st id; all three are null when only SteamCMD knew the level.
+ * and Hash the level's zeepki.st id. When only SteamCMD knew the level, CreatedAt and Hash are
+ * null and AuthorTime comes from the level file (null when the level wasn't validated).
  * Errors:   { status: "error", code, reason, message }, reason being "invalid", "notFound" or "error".
  *
  * Server-specific settings live in config.php next to this file (see config.example.php).
@@ -446,16 +447,29 @@ function parseZeepLevel(string $filePath): ?array
         if (! isset($parsed['level']['UID'])) {
             return null;
         }
-        return ['UID' => $parsed['level']['UID'], 'Author' => $parsed['author']['name'] ?? 'Unknown'];
+        // "medals": { "isLegit": true, "author": 3.49, "gold": ... }
+        $medals = $parsed['medals'] ?? [];
+        $time   = $medals['author'] ?? null;
+        $legit  = ($medals['isLegit'] ?? true) !== false;
+        return [
+            'UID'        => $parsed['level']['UID'],
+            'Author'     => $parsed['author']['name'] ?? 'Unknown',
+            'AuthorTime' => $legit && is_numeric($time) && $time > 0 ? (float) $time : null,
+        ];
     }
 
-    // Legacy CSV format: first line is "?,author,uid,..."
-    $firstLine = strtok($contents, "\n");
-    $parts     = $firstLine !== false ? str_getcsv(trim($firstLine)) : [];
+    // Legacy CSV format: first line is "?,author,uid,...", second the editor camera, third the
+    // medal times "author,gold,silver,bronze,...". A level that wasn't validated has no gold time.
+    $lines = preg_split('/\r?\n/', $contents, 4);
+    $parts = isset($lines[0]) ? str_getcsv(trim($lines[0])) : [];
     if (count($parts) < 3) {
         return null;
     }
-    return ['UID' => $parts[2], 'Author' => $parts[1]];
+    $medals = isset($lines[2]) ? str_getcsv(trim($lines[2])) : [];
+    $time   = $medals[0] ?? null;
+    $gold   = $medals[1] ?? null;
+    $valid  = is_numeric($time) && is_numeric($gold) && (float) $time > 0 && (float) $gold > 0;
+    return ['UID' => $parts[2], 'Author' => $parts[1], 'AuthorTime' => $valid ? (float) $time : null];
 }
 
 /** Returns level list. Throws on failure. */
@@ -541,7 +555,7 @@ function fetchLevelsFromSteamCmd(string $workshopId, string $downloadPath, bool 
                 'WorkshopID' => $workshopId,
                 'Name'       => $file->getBasename('.' . $file->getExtension()),
                 'Author'     => $info['Author'],
-                'AuthorTime' => null,
+                'AuthorTime' => $info['AuthorTime'],
                 'CreatedAt'  => null,
                 'Hash'       => null,
             ];
