@@ -283,7 +283,6 @@ public partial class W2PCore
             int added = 0;
             inPlaylist = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
             var restored = new List<RequestQueue>();
-            var newGroupIds = new Dictionary<int, int>();
             foreach (var entry in keep)
             {
                 if (requestQueue.Any(r => r.uid == entry.uid))
@@ -294,9 +293,10 @@ public partial class W2PCore
                     inPlaylist.Add(entry.uid);
                     added++;
                 }
-                if (!newGroupIds.TryGetValue(entry.requestId, out int group))
-                    newGroupIds[entry.requestId] = group = ++lastRequestId;
-                restored.Add(new RequestQueue(entry.name, entry.uid, entry.user, group)
+                // Keep the saved pack id: new requests already get ids above the saved ones
+                // (loadSavedQueue), and the tracks of a pack keep matching their dropped or
+                // still-saved siblings if the game closes before the restore finishes.
+                restored.Add(new RequestQueue(entry.name, entry.uid, entry.user, entry.requestId)
                 {
                     author = entry.author ?? "",
                     workshopId = entry.workshopId,
@@ -373,6 +373,9 @@ public partial class W2PCore
                     onPlaylist = true;
                     break;
                 }
+                // Out of tries: leave the playlist as it is; the rollback below keeps them saved.
+                if (attempt == RestoreSendAttempts - 1)
+                    break;
                 Utilities.Log($"{missing.Count} restored track(s) aren't on the playlist after sending it; adding them again (attempt {attempt + 1}).", Utilities.LogLevel.Warning);
                 foreach (var request in missing)
                     MultiplayerApi.AddLevelToPlaylist(new PlaylistItem(request.uid, request.workshopId, request.name, request.author), false);
