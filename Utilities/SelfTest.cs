@@ -292,7 +292,7 @@ internal static class SelfTest
         Check("window: list line shows the track", line == request.name, line);
         await OnMain(core.pauseRequests);
         title = UI.RequestsWindow.TitleText(core.debugRequests.Count, core.debugPaused);
-        Check("window: title shows paused", title.EndsWith("(paused)"), title);
+        Check("window: title shows paused", title.EndsWith("23F8"), title);
         await Gap();
         await ClearRequests();
         // Next with an empty queue only lifts the pause.

@@ -25,6 +25,8 @@ internal class RequestsWindow : IZeepGUIDrawer
     // Imui identifies a window by the title it was first drawn with; the shown title is set separately.
     private const string WindowId = "W2P track requests";
     private const string Title = "Track Requests";
+    // U+23F8 (pause symbol); Imui's font (NotoSansMono-Merged) has the glyph.
+    private const string PausedIcon = "\u23F8";
     private const string PositionFile = "requests-window";
     // Wait for the window to sit still this long before saving a move or taking a resize.
     private const float SettleSeconds = 0.75f;
@@ -123,7 +125,8 @@ internal class RequestsWindow : IZeepGUIDrawer
                     UpdateSize(gui, ref state, showList);
                     if (showList)
                         DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor,
-                            plugin.requestsWindowSeparatorColor.Value);
+                            plugin.requestsWindowNextSeparatorColor.Value,
+                            plugin.requestsWindowUpcomingSeparatorColor.Value);
                 }
             }
             catch (Exception e)
@@ -220,7 +223,7 @@ internal class RequestsWindow : IZeepGUIDrawer
     // window never scrolls.
     // The next track sits under a "Next" separator and the rest under "Upcoming".
     private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color,
-        Color32 separatorColor)
+        Color32 nextColor, Color32 upcomingColor)
     {
         if (requests.Count == 0)
             return;
@@ -244,40 +247,41 @@ internal class RequestsWindow : IZeepGUIDrawer
             shownRows--;
         int shownTracks = 0;
 
-        // Separators have their own color (line and label) so they stand out from the tracks.
-        var separator = gui.Style.Separator;
-        separatorColor.a = 255;
-        separator.TextColor = separatorColor;
-        separator.Color = separatorColor;
-        gui.PushStyle(ref gui.Style.Separator, separator);
-        try
+        for (int row = 0; row < shownRows; row++)
         {
-            for (int row = 0; row < shownRows; row++)
+            var (text, isLabel, _) = rows[row];
+            ImRect rect = Row(content, row, rowHeight);
+            if (isLabel)
             {
-                var (text, isLabel, _) = rows[row];
-                ImRect rect = Row(content, row, rowHeight);
-                if (isLabel)
+                // Each separator has its own color (line and label) so it stands out from the tracks.
+                Color32 separatorColor = row == 0 ? nextColor : upcomingColor;
+                separatorColor.a = 255;
+                var separator = gui.Style.Separator;
+                separator.TextColor = separatorColor;
+                separator.Color = separatorColor;
+                gui.PushStyle(ref gui.Style.Separator, separator);
+                try
                 {
                     ImSeparator.Separator(gui, text, rect);
-                    continue;
                 }
-                gui.Text(text, color, rect, false, ImTextOverflow.Ellipsis);
-                shownTracks++;
+                finally
+                {
+                    gui.PopStyle<ImStyleSeparator>();
+                }
+                continue;
             }
-        }
-        finally
-        {
-            gui.PopStyle<ImStyleSeparator>();
+            gui.Text(text, color, rect, false, ImTextOverflow.Ellipsis);
+            shownTracks++;
         }
 
         if (shownTracks < requests.Count)
             gui.Text($"+{requests.Count - shownTracks} more", color, Row(content, shownRows, rowHeight), false, ImTextOverflow.Ellipsis);
     }
 
-    // The title with the count, e.g. "Track Requests - 2 (paused)".
+    // The title with the count, e.g. "Track Requests - 2", with a pause icon while paused.
     internal static string TitleText(int count, bool paused)
     {
-        return paused ? $"{Title} - {count} (paused)" : $"{Title} - {count}";
+        return paused ? $"{Title} - {count} {PausedIcon}" : $"{Title} - {count}";
     }
 
     // One list line: the track name.
