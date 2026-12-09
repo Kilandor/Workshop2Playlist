@@ -47,7 +47,8 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> requestsWindowEnabled;
     public ConfigEntry<bool> requestsWindowShowList;
     public ConfigEntry<bool> requestsWindowHideWhenEmpty;
-    public ConfigEntry<int> requestsWindowShowUnderSeconds;
+    public ConfigEntry<bool> requestsWindowNearRoundEnd;
+    public ConfigEntry<int> requestsWindowRoundEndSeconds;
     public ConfigEntry<int> requestsWindowMaxTracks;
     public ConfigEntry<float> requestsWindowOpacity;
     public ConfigEntry<int> requestsWindowWidth;
@@ -204,9 +205,11 @@ public class Plugin : BaseUnityPlugin
             "Show a window with the requests still waiting while you host.");
         requestsWindowHideWhenEmpty = Bind("5. Requests window", "Hide when empty", true,
             "Hide the window while no requests are waiting.");
-        requestsWindowShowUnderSeconds = Bind("5. Requests window", "Show only near round end", 0,
-            "Show the window only once the round timer is below this many seconds (0 = always show). It also shows between rounds.",
-            new AcceptableValueRange<int>(0, 3600));
+        requestsWindowNearRoundEnd = Bind("5. Requests window", "Show only near round end", false,
+            "Show the window only near the end of a round, and between rounds.");
+        requestsWindowRoundEndSeconds = Bind("5. Requests window", "Round end seconds", 30,
+            "With \"Show only near round end\" on, the window shows once the round timer is below this many seconds.",
+            new AcceptableValueRange<int>(1, 3600));
         requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
             "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
             new AcceptableValueRange<float>(0.1f, 1f));
