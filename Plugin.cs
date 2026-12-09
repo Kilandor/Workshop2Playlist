@@ -108,6 +108,7 @@ public class Plugin : BaseUnityPlugin
         if (requestsWindow != null)
         {
             requestsWindow.SavePending();
+            requestsWindow.Detach();
             UIApi.RemoveZeepGUIDrawer(requestsWindow);
         }
         harmony?.UnpatchSelf();
