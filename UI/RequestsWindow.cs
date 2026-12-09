@@ -93,10 +93,13 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
         box.BackColor.a = alpha;
         // Imui rounds the title bar and clips the content to the same corners.
-        float radius = plugin.requestsWindowCornerRadius.Value;
-        if (!showList)
-            radius = Math.Min(radius, ImWindow.GetTitleBarHeight(gui) / 2f);
+        // The title bar's corners can't be rounder than half its height, so the window's aren't either,
+        // or the title bar would show a second, tighter set of corners inside the window's.
+        float radius = Math.Min(plugin.requestsWindowCornerRadius.Value, ImWindow.GetTitleBarHeight(gui) / 2f);
         box.BorderRadius = new ImRectRadius(radius);
+        // The resize handle is a triangle cut by the bottom-right curve: grow it with the radius so
+        // enough of it stays inside the window to see and grab.
+        float handleSize = Math.Max(gui.Style.Window.ResizeHandleSize, radius * 1.6f);
         box.BorderColor.a = (byte)Math.Min((int)box.BorderColor.a, alpha);
         titleBar.BackColor.a = alpha;
         titleBar.FrontColor.a = 255;
@@ -105,6 +108,7 @@ internal class RequestsWindow : IZeepGUIDrawer
 
         gui.PushStyle(ref gui.Style.Window.Box, box);
         gui.PushStyle(ref gui.Style.Window.TitleBar, titleBar);
+        gui.PushStyle(ref gui.Style.Window.ResizeHandleSize, handleSize);
         try
         {
             // Without the list only the title bar shows, so there is nothing to resize.
@@ -134,6 +138,7 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
         finally
         {
+            gui.PopStyle<float>();
             gui.PopStyle<ImStyleWindowTitleBar>();
             gui.PopStyle<ImStyleBox>();
         }

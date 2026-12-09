@@ -193,8 +193,8 @@ public class Plugin : BaseUnityPlugin
         requestsWindowCopyThemeColors = Bind("6. Window style", "Copy theme colors", false,
             "[button] Fill the custom colors with the current theme's colors and switch to Custom, as a starting point.");
         requestsWindowCornerRadius = Bind("6. Window style", "Corner radius", 8,
-            "How rounded the window corners are, in pixels (0 = square).",
-            new AcceptableValueRange<int>(0, 30));
+            "How rounded the window corners are, in pixels (0 = square). Limited to half the title bar's height.",
+            new AcceptableValueRange<int>(0, 20));
         requestsWindowBackgroundColor = Bind("6. Window style", "Custom background", new Color(0.08f, 0.08f, 0.1f),
             "Window background (Opacity sets how see-through it is).");
         requestsWindowTextColor = Bind("6. Window style", "Custom text", Color.white,
