@@ -1024,6 +1024,8 @@ public partial class W2PCore
             return;
         RequestQueue request = requestQueue[index];
         requestQueue.RemoveAt(index);
+        // Removed on purpose: a saved copy (a restore still checking its tracks) mustn't bring it back.
+        retireSavedRequest(request.uid);
         updateRequestQueueCount();
         Utilities.Log($"{request.name} removed from the playlist; dropped from the request queue.", Utilities.LogLevel.Info);
         Utilities.sendMessenger($"Removed {request.name} from the request queue.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
@@ -1223,6 +1225,8 @@ public partial class W2PCore
             }
 
             requestQueue.RemoveAt(0);
+            // Skipped on purpose: a saved copy (a restore still checking its tracks) mustn't bring it back.
+            retireSavedRequest(request.uid);
             updateRequestQueueCount();
             Utilities.sendMessenger($"Skipped {request.name}.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
 

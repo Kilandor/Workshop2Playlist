@@ -38,8 +38,8 @@ internal class SavedQueueFile
 // "Auto-restore" is on); in a lobby the host was handed, or with auto-restore off, the host is
 // told to use /w2p restore, so the saved tracks never land in someone else's playlist unasked.
 // Tracks still in the playlist go straight back in the queue, missing ones are added to the
-// playlist again, and ones that can't be added are dropped and reported to Streamer.bot as
-// refused, like any other failed request.
+// playlist again, and ones that can't be added are dropped with a log line only: every saved
+// request was already answered (and its redeem fulfilled) when it was first added.
 public partial class W2PCore
 {
     private const string QueueFileName = "request-queue.json";
@@ -140,8 +140,10 @@ public partial class W2PCore
     {
         if (restoreRunning && LevelApi.CurrentLevel != null)
             playedDuringRestore.Add(LevelApi.CurrentLevel.UID);
-        // A saved track that plays (requested again and played, or picked by hand) is done.
-        if (!restoreRunning && LevelApi.CurrentLevel != null && Utilities.CanControlPlaylist())
+        // A saved track that plays (requested again and played, picked by hand, or restored and
+        // played while the restore is still checking) is done, so it can't be saved again on
+        // leaving the lobby and come back with the next restore.
+        if (LevelApi.CurrentLevel != null && Utilities.CanControlPlaylist())
             retireSavedRequest(LevelApi.CurrentLevel.UID);
         if (pendingRestore == null || pendingRestore.Count == 0 || restoreRunning || !Utilities.CanControlPlaylist()
             || ZeepkistNetwork.CurrentLobby?.Playlist == null)
@@ -222,22 +224,18 @@ public partial class W2PCore
             var inPlaylist = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
             var keep = new List<SavedRequest>();
             var dropped = new List<SavedRequest>();
-            // Saved requests (by saved id) that still have a track queued, playing or coming back.
-            var surviving = new HashSet<int>();
             int played = 0;
             foreach (var entry in saved)
             {
                 // Requested again (or still queued): the newer entry stands.
                 if (requestQueue.Any(r => r.uid == entry.uid) || keep.Any(r => r.uid == entry.uid))
                 {
-                    surviving.Add(entry.requestId);
                     continue;
                 }
                 // The level loading right now is that request, so it counts as played.
                 if (entry.uid == playingUid)
                 {
                     played++;
-                    surviving.Add(entry.requestId);
                     continue;
                 }
                 if (inPlaylist.Contains(entry.uid) || entry.workshopId != 0)
@@ -276,14 +274,12 @@ public partial class W2PCore
             foreach (var entry in keep.Where(r => playedDuringRestore.Contains(r.uid)).ToList())
             {
                 keep.Remove(entry);
-                surviving.Add(entry.requestId);
                 played++;
             }
 
             int added = 0;
             inPlaylist = ZeepkistNetwork.CurrentLobby.Playlist.Select(l => l.UID).ToHashSet();
             var restored = new List<RequestQueue>();
-            var newGroupIds = new Dictionary<int, int>();
             foreach (var entry in keep)
             {
                 if (requestQueue.Any(r => r.uid == entry.uid))
@@ -294,9 +290,10 @@ public partial class W2PCore
                     inPlaylist.Add(entry.uid);
                     added++;
                 }
-                if (!newGroupIds.TryGetValue(entry.requestId, out int group))
-                    newGroupIds[entry.requestId] = group = ++lastRequestId;
-                restored.Add(new RequestQueue(entry.name, entry.uid, entry.user, group)
+                // Keep the saved pack id: new requests already get ids above the saved ones
+                // (loadSavedQueue), and the tracks of a pack keep matching their dropped or
+                // still-saved siblings if the game closes before the restore finishes.
+                restored.Add(new RequestQueue(entry.name, entry.uid, entry.user, entry.requestId)
                 {
                     author = entry.author ?? "",
                     workshopId = entry.workshopId,
@@ -309,7 +306,6 @@ public partial class W2PCore
             // They stay saved as well until the playlist has gone out (finishRestore).
             requestQueue.InsertRange(0, restored);
             updateRequestQueueCount();
-            surviving.UnionWith(keep.Select(r => r.requestId));
             if (restored.Count > 0)
             {
                 // Paused: a restored request may now be next; keep it waiting, as for a new request.
@@ -319,7 +315,7 @@ public partial class W2PCore
             }
 
             handedOff = true;
-            finishRestore(saved, generation, lobbyId, restored, dropped, surviving, added, played)
+            finishRestore(saved, generation, lobbyId, restored, dropped, added, played)
                 .Forget("Finish restore");
         }
         finally
@@ -333,7 +329,7 @@ public partial class W2PCore
     // lost control first, the restored requests are taken out again and stay saved, so
     // /w2p restore can run again.
     private async Task finishRestore(List<SavedRequest> saved, int generation, string lobbyId,
-        List<RequestQueue> restored, List<SavedRequest> dropped, HashSet<int> surviving, int added, int played)
+        List<RequestQueue> restored, List<SavedRequest> dropped, int added, int played)
     {
         try
         {
@@ -342,7 +338,9 @@ public partial class W2PCore
             // tracks are added and sent again a few times before giving up.
             bool onPlaylist = false;
             bool lost = false;
-            bool needSend = added > 0;
+            // Always send at least once: a track can already be on the local playlist without the
+            // server having it (left there by an earlier restore that gave up).
+            bool needSend = restored.Count > 0;
             int accepts = hostPlaylistAccepts;
             for (int attempt = 0; attempt < RestoreSendAttempts; attempt++)
             {
@@ -373,6 +371,9 @@ public partial class W2PCore
                     onPlaylist = true;
                     break;
                 }
+                // Out of tries: leave the playlist as it is; the rollback below keeps them saved.
+                if (attempt == RestoreSendAttempts - 1)
+                    break;
                 Utilities.Log($"{missing.Count} restored track(s) aren't on the playlist after sending it; adding them again (attempt {attempt + 1}).", Utilities.LogLevel.Warning);
                 foreach (var request in missing)
                     MultiplayerApi.AddLevelToPlaylist(new PlaylistItem(request.uid, request.workshopId, request.name, request.author), false);
@@ -398,13 +399,13 @@ public partial class W2PCore
             }
 
             pendingRestore = null;
-            // Save first (updateRequestQueueCount saves the queue), so a crash right after the
-            // "no longer available" replies can't send them again next session.
             updateRequestQueueCount();
-            refundDroppedRequests(dropped, surviving);
+            // Dropped ones were answered when they were first requested; only the log notes them.
+            foreach (var entry in dropped)
+                Utilities.Log($"Saved request {entry.name} (from {entry.user}) is no longer available; dropped.", Utilities.LogLevel.Info);
 
             Utilities.Log($"Restored {restored.Count} saved request(s) ({added} added to the playlist again), dropped {dropped.Count}, {played} playing now.", Utilities.LogLevel.Info);
-            // Dropped requests are answered in chat through Streamer.bot, so only the restore gets a popup.
+            // Only the restore gets a popup; dropped requests stay in the log.
             if (restored.Count > 0)
                 Utilities.sendMessenger($"Restored {restored.Count} requested track(s).",
                     Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Info);
@@ -449,23 +450,6 @@ public partial class W2PCore
         desiredNextUid = null;
         updateRequestQueueCount();
         Utilities.Log($"Left the lobby with {saved.Count} request(s) waiting; they are saved for /w2p restore.", Utilities.LogLevel.Info);
-    }
-
-    // A dropped request is reported as refused through the usual status reply, so Streamer.bot can
-    // refund it and tell the viewer. A pack is only reported when none of its tracks came back.
-    private static void refundDroppedRequests(List<SavedRequest> dropped, HashSet<int> surviving)
-    {
-        foreach (var group in dropped.Where(r => r.request != null).GroupBy(r => r.requestId))
-        {
-            if (surviving.Contains(group.Key))
-                continue;
-            var request = group.First().request;
-            Utilities.Log($"Saved request from {request.User} ({group.First().name}) is no longer available; refusing it.", Utilities.LogLevel.Info);
-            var args = statusArgs(request, group.First().workshopId != 0 ? group.First().workshopId.ToString() : null);
-            args["trackName"] = group.First().name;
-            args["author"] = group.First().author;
-            sendStatus(request, args, false, "dropped");
-        }
     }
 
 #if DEBUG

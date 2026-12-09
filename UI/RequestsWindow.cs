@@ -44,6 +44,16 @@ internal class RequestsWindow : IZeepGUIDrawer
     private float lastRectChange = -1f;
     private bool failedOnce;
 
+    // The list shown, rebuilt only when the queue or the lobby playlist changes (not every frame).
+    private List<RequestQueue> shown = new List<RequestQueue>();
+    private bool shownDirty = true;
+    private int shownQueueCount = -1;
+    private RequestQueue shownQueueFirst;
+    private RequestQueue shownQueueLast;
+    private object shownPlaylist;
+    private int shownPlaylistCount = -1;
+    private int shownNextIndex = -1;
+
     // The theme's colors as last drawn, for "Copy theme colors".
     private Color32 themeBackground = new Color32(20, 20, 26, 255);
     private Color32 themeTitleBar = new Color32(41, 41, 51, 255);
@@ -53,7 +63,16 @@ internal class RequestsWindow : IZeepGUIDrawer
     {
         this.storage = storage;
         savedTopLeft = LoadPosition();
+        ZeepkistNetwork.LobbyPlaylistChanged += OnLobbyPlaylistChanged;
     }
+
+    /// <summary>Stops listening for playlist changes (the plugin is being unloaded).</summary>
+    public void Detach()
+    {
+        ZeepkistNetwork.LobbyPlaylistChanged -= OnLobbyPlaylistChanged;
+    }
+
+    private void OnLobbyPlaylistChanged() => shownDirty = true;
 
     /// <summary>Copies the current theme's colors into the custom colors and switches to them.</summary>
     public void CopyThemeColors()
@@ -168,18 +187,34 @@ internal class RequestsWindow : IZeepGUIDrawer
     // The requests to show: only those whose track is still on the playlist (with "Keep on playlist
     // change" off, a new playlist can leave some behind that can't play), and the one the lobby
     // will play next first, in case the host picked a later request in the playlist menu.
-    private static List<RequestQueue> DisplayedRequests(IReadOnlyList<RequestQueue> queue)
+    // Rebuilt only when something it depends on changed: the playlist (the server sent a new one,
+    // or it was replaced or edited here) or the queue (every change to it adds or removes entries).
+    private List<RequestQueue> DisplayedRequests(IReadOnlyList<RequestQueue> queue)
     {
-        var shown = new List<RequestQueue>(queue.Count);
         var lobby = ZeepkistNetwork.CurrentLobby;
         var playlist = lobby?.Playlist;
+        int next = lobby?.NextPlaylistIndex ?? -1;
+        var first = queue.Count > 0 ? queue[0] : null;
+        var last = queue.Count > 0 ? queue[queue.Count - 1] : null;
+        if (!shownDirty && queue.Count == shownQueueCount && first == shownQueueFirst && last == shownQueueLast
+            && ReferenceEquals(playlist, shownPlaylist) && (playlist?.Count ?? -1) == shownPlaylistCount
+            && next == shownNextIndex)
+            return shown;
+        shownDirty = false;
+        shownQueueCount = queue.Count;
+        shownQueueFirst = first;
+        shownQueueLast = last;
+        shownPlaylist = playlist;
+        shownPlaylistCount = playlist?.Count ?? -1;
+        shownNextIndex = next;
+
+        shown = new List<RequestQueue>(queue.Count);
         if (playlist == null || queue.Count == 0)
             return shown;
         var onPlaylist = new HashSet<string>(playlist.Select(l => l.UID));
         foreach (var request in queue)
             if (onPlaylist.Contains(request.uid))
                 shown.Add(request);
-        int next = lobby.NextPlaylistIndex;
         if (shown.Count > 1 && next >= 0 && next < playlist.Count)
         {
             int index = shown.FindIndex(r => r.uid == playlist[next].UID);
@@ -328,7 +363,12 @@ internal class RequestsWindow : IZeepGUIDrawer
                 savedTopLeft = topLeft;
                 SavePosition(topLeft);
             }
-            if (lastShowList == true && (lastRect.W != appliedSize.x || lastRect.H != appliedSize.y))
+            // Only if the settings still hold the size last applied: one changed since (e.g. while
+            // the window was off) wins over an unsettled resize.
+            var plugin = Plugin.Instance;
+            var configured = new Vector2(plugin.requestsWindowWidth.Value, plugin.requestsWindowHeight.Value);
+            if (lastShowList == true && configured == appliedSize
+                && (lastRect.W != appliedSize.x || lastRect.H != appliedSize.y))
                 WriteSize(new Vector2(lastRect.W, lastRect.H));
         }
         catch (Exception e)
