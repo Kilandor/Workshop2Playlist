@@ -160,7 +160,7 @@ public class W2PCore
         if (string.IsNullOrEmpty(requestWorkshopId) && levelHash == null && searchText == null)
         {
             Utilities.Log("No Steam Workshop or zeepki.st link in request: "+workshopUrl, Utilities.LogLevel.Error);
-            Utilities.sendMessenger("Invalid workshop or zeepki.st link.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            refusalMessenger(request, "Invalid workshop or zeepki.st link.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             argsObj["reason"] = "invalid";
             sendRedemptionFailure();
             return false;
@@ -171,7 +171,7 @@ public class W2PCore
         if (userSlots == 0)
         {
             Utilities.Log($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}); rejected {workshopUrl}", Utilities.LogLevel.Info);
-            Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+            refusalMessenger(request, $"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
             argsObj["reason"] = "limit";
             sendRedemptionFailure();
             return false;
@@ -220,7 +220,7 @@ public class W2PCore
                     if (RequestLimits.Refuse(levels, allowPacks, maxAuthorTime, argsObj, out string refusal))
                     {
                         Utilities.Log($"{refusal}; refunding {workshopUrl}", Utilities.LogLevel.Info);
-                        Utilities.sendMessenger(refusal + ".", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+                        refusalMessenger(request, refusal + ".", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
                         sendRedemptionFailure();
                         return false;
                     }
@@ -247,7 +247,7 @@ public class W2PCore
 
                     if (levels.Count == 0)
                     {
-                        Utilities.sendMessenger("Track(s) already exist, no new ones added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                        refusalMessenger(request, "Track(s) already exist, no new ones added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
                         argsObj["reason"] = "duplicate";
                         sendRedemptionFailure();
                         return false;
@@ -260,7 +260,7 @@ public class W2PCore
                     userSlots = remainingUserSlots(request.UserKey);
                     if (userSlots == 0)
                     {
-                        Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+                        refusalMessenger(request, $"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
                         argsObj["reason"] = "limit";
                         sendRedemptionFailure();
                         return false;
@@ -285,7 +285,7 @@ public class W2PCore
                             var uids = group.Select(l => l["UID"]?.ToString() ?? "").Where(u => u != "").ToList();
                             if (!await WorkshopPreDownload.EnsureReady(group.Key, uids))
                             {
-                                Utilities.sendMessenger("Couldn't download the requested track, no tracks added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                                refusalMessenger(request, "Couldn't download the requested track, no tracks added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
                                 sendRedemptionFailure();
                                 return false;
                             }
@@ -299,7 +299,7 @@ public class W2PCore
                                 levels.RemoveAt(i);
                         if (levels.Count == 0)
                         {
-                            Utilities.sendMessenger("Track(s) already exist, no new ones added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                            refusalMessenger(request, "Track(s) already exist, no new ones added.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
                             argsObj["reason"] = "duplicate";
                             sendRedemptionFailure();
                             return false;
@@ -307,7 +307,7 @@ public class W2PCore
                         userSlots = remainingUserSlots(request.UserKey);
                         if (userSlots == 0)
                         {
-                            Utilities.sendMessenger($"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+                            refusalMessenger(request, $"{user} has reached the request limit ({Plugin.Instance.maxRequestsPerUser.Value}).", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
                             argsObj["reason"] = "limit";
                             sendRedemptionFailure();
                             return false;
@@ -378,7 +378,12 @@ public class W2PCore
                         : "";
                 }
                 Utilities.Log("Server responded error: "+data["message"]+"\n URL: "+workshopUrl, Utilities.LogLevel.Error);
-                Utilities.sendMessenger(data["message"]?.ToString() ?? "Server returned an error.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                // A refusal (not found, too short...) is answered in chat; a backend failure isn't, so show it.
+                string serverMessage = data["message"]?.ToString() ?? "Server returned an error.";
+                if (argsObj["reason"] != null)
+                    refusalMessenger(request, serverMessage, Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+                else
+                    Utilities.sendMessenger(serverMessage, Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             }
             else
             {
@@ -1039,6 +1044,15 @@ public class W2PCore
         // A date token, so it reaches Streamer.bot in ISO 8601 whatever the PC's culture.
         if (level["CreatedAt"] is JValue { Type: not JTokenType.Null } created)
             argsObj["createdAt"] = created;
+    }
+
+    // A refused request: Streamer.bot already tells the viewer why in chat, where the streamer sees it
+    // too, so the on-screen message is only for requests nothing answers (e.g. from older setups).
+    // On-screen messages queue up, so skipping these keeps the important ones (like "Added") on time.
+    private static void refusalMessenger(RequestInfo request, string message, float duration, Utilities.LogLevel type)
+    {
+        if (!request.ReportsBack)
+            Utilities.sendMessenger(message, duration, type);
     }
 
     private static void sendStatus(RequestInfo request, JObject argsObj, bool added, string reason = null)
