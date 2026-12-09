@@ -288,8 +288,8 @@ internal static class SelfTest
         var request = core.debugRequests[0];
         string title = UI.RequestsWindow.TitleText(core.debugRequests.Count, core.debugPaused);
         Check("window: title shows the count", title == "Track Requests - 1", title);
-        string line = UI.RequestsWindow.LineText(0, request);
-        Check("window: list line shows the track", line == "1. " + request.name, line);
+        string line = UI.RequestsWindow.LineText(request);
+        Check("window: list line shows the track", line == request.name, line);
         await OnMain(core.pauseRequests);
         title = UI.RequestsWindow.TitleText(core.debugRequests.Count, core.debugPaused);
         Check("window: title shows paused", title.EndsWith("(paused)"), title);

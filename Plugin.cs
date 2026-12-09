@@ -56,6 +56,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<Color> requestsWindowBackgroundColor;
     public ConfigEntry<Color> requestsWindowTitleBarColor;
     public ConfigEntry<Color> requestsWindowTextColor;
+    public ConfigEntry<Color> requestsWindowSeparatorColor;
     private RequestsWindow requestsWindow;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
@@ -208,14 +209,16 @@ public class Plugin : BaseUnityPlugin
         requestsWindowCopyThemeColors = Bind("6. Window style", "Copy theme colors", false,
             "[button] Fill the custom colors with the current theme's colors and switch to Custom, as a starting point.");
         requestsWindowCornerRadius = Bind("6. Window style", "Corner radius", 8,
-            "How rounded the window corners are, in pixels (0 = square).",
-            new AcceptableValueRange<int>(0, 30));
+            "How rounded the window corners are, in pixels (0 = square). Limited to half the title bar's height.",
+            new AcceptableValueRange<int>(0, 20));
         requestsWindowBackgroundColor = Bind("6. Window style", "Custom background", new Color(0.08f, 0.08f, 0.1f),
             "Window background (Opacity sets how see-through it is).");
         requestsWindowTextColor = Bind("6. Window style", "Custom text", Color.white,
             "Title and track text.");
         requestsWindowTitleBarColor = Bind("6. Window style", "Custom title bar", new Color(0.16f, 0.16f, 0.2f),
             "Title bar background (Opacity applies too).");
+        requestsWindowSeparatorColor = Bind("6. Window style", "Separator color", new Color(1f, 0.773f, 0.192f),
+            "The \"Next\" and \"Upcoming\" lines and labels, in both color modes.");
         requestsWindowCopyThemeColors.SettingChanged += (_, _) => requestsWindow?.CopyThemeColors();
 
         // 9. Dev / Debug

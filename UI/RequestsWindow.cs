@@ -93,10 +93,13 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
         box.BackColor.a = alpha;
         // Imui rounds the title bar and clips the content to the same corners.
-        float radius = plugin.requestsWindowCornerRadius.Value;
-        if (!showList)
-            radius = Math.Min(radius, ImWindow.GetTitleBarHeight(gui) / 2f);
+        // The title bar's corners can't be rounder than half its height, so the window's aren't either,
+        // or the title bar would show a second, tighter set of corners inside the window's.
+        float radius = Math.Min(plugin.requestsWindowCornerRadius.Value, ImWindow.GetTitleBarHeight(gui) / 2f);
         box.BorderRadius = new ImRectRadius(radius);
+        // The resize handle is a triangle cut by the bottom-right curve: grow it with the radius so
+        // enough of it stays inside the window to see and grab.
+        float handleSize = Math.Max(gui.Style.Window.ResizeHandleSize, radius * 1.6f);
         box.BorderColor.a = (byte)Math.Min((int)box.BorderColor.a, alpha);
         titleBar.BackColor.a = alpha;
         titleBar.FrontColor.a = 255;
@@ -105,6 +108,7 @@ internal class RequestsWindow : IZeepGUIDrawer
 
         gui.PushStyle(ref gui.Style.Window.Box, box);
         gui.PushStyle(ref gui.Style.Window.TitleBar, titleBar);
+        gui.PushStyle(ref gui.Style.Window.ResizeHandleSize, handleSize);
         try
         {
             // Without the list only the title bar shows, so there is nothing to resize.
@@ -118,7 +122,8 @@ internal class RequestsWindow : IZeepGUIDrawer
                     state.Title = TitleText(requests.Count, Plugin.Core.requestsPaused);
                     UpdateSize(gui, ref state, showList);
                     if (showList)
-                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor);
+                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor,
+                            plugin.requestsWindowSeparatorColor.Value);
                 }
             }
             catch (Exception e)
@@ -132,6 +137,7 @@ internal class RequestsWindow : IZeepGUIDrawer
         }
         finally
         {
+            gui.PopStyle<float>();
             gui.PopStyle<ImStyleWindowTitleBar>();
             gui.PopStyle<ImStyleBox>();
         }
@@ -209,21 +215,63 @@ internal class RequestsWindow : IZeepGUIDrawer
         state.Rect.Y = top - height;
     }
 
-    // One line per track, as many as fit; the rest are summed up on the last line. The text is
-    // drawn straight into the content area, outside the layout, so the window never scrolls.
-    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color)
+    // One line per row, as many as fit; if they don't all fit, the last line sums up the tracks
+    // left out. Everything is drawn straight into the content area, outside the layout, so the
+    // window never scrolls.
+    // The next track sits under a "Next" separator and the rest under "Upcoming".
+    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color,
+        Color32 separatorColor)
     {
         if (requests.Count == 0)
             return;
         float rowHeight = gui.GetTextLineHeight() + 2f;
-        int rows = Mathf.FloorToInt(content.H / rowHeight);
-        if (rows <= 0)
+        int fit = Mathf.FloorToInt(content.H / rowHeight);
+        if (fit <= 0)
             return;
-        int shown = requests.Count <= rows ? requests.Count : rows - 1;
-        for (int i = 0; i < shown; i++)
-            gui.Text(LineText(i, requests[i]), color, Row(content, i, rowHeight), false, ImTextOverflow.Ellipsis);
-        if (shown < requests.Count)
-            gui.Text($"+{requests.Count - shown} more", color, Row(content, shown, rowHeight), false, ImTextOverflow.Ellipsis);
+
+        // Rows: a separator label (isLabel) or a track; index is the track's place in the queue.
+        var rows = new List<(string text, bool isLabel, int index)>(requests.Count + 2);
+        rows.Add(("Next", true, -1));
+        rows.Add((LineText(requests[0]), false, 0));
+        if (requests.Count > 1)
+            rows.Add(("Upcoming", true, -1));
+        for (int i = 1; i < requests.Count; i++)
+            rows.Add((LineText(requests[i]), false, i));
+
+        int shownRows = rows.Count <= fit ? rows.Count : fit - 1;
+        // Don't end on a separator with nothing under it.
+        if (shownRows < rows.Count && shownRows > 0 && rows[shownRows - 1].isLabel)
+            shownRows--;
+        int shownTracks = 0;
+
+        // Separators have their own color (line and label) so they stand out from the tracks.
+        var separator = gui.Style.Separator;
+        separatorColor.a = 255;
+        separator.TextColor = separatorColor;
+        separator.Color = separatorColor;
+        gui.PushStyle(ref gui.Style.Separator, separator);
+        try
+        {
+            for (int row = 0; row < shownRows; row++)
+            {
+                var (text, isLabel, _) = rows[row];
+                ImRect rect = Row(content, row, rowHeight);
+                if (isLabel)
+                {
+                    ImSeparator.Separator(gui, text, rect);
+                    continue;
+                }
+                gui.Text(text, color, rect, false, ImTextOverflow.Ellipsis);
+                shownTracks++;
+            }
+        }
+        finally
+        {
+            gui.PopStyle<ImStyleSeparator>();
+        }
+
+        if (shownTracks < requests.Count)
+            gui.Text($"+{requests.Count - shownTracks} more", color, Row(content, shownRows, rowHeight), false, ImTextOverflow.Ellipsis);
     }
 
     // The title with the count, e.g. "Track Requests - 2 (paused)".
