@@ -787,22 +787,25 @@ public class CPHInline
                                       + "Streamer.bot if you don't need it anymore.";
                     break;
                 }
-                if (step == "add")
-                {
-                    // Match the other rewards: on if requests are on, otherwise paused or disabled
-                    // like the rest. With no other rewards yet, requests count as off.
-                    bool on = RequestsAreOn(config, rewardId);
-                    bool pause = (string)config["rewardMethod"] == "pause";
-                    rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
-                    SaveConfig(config);
-                    string problem = SetRewardState(rewardId, on, pause);
-                    if (problem != null)
-                        state["notice"] = "Added " + RewardTitle(rewardId, RewardConfig(config, rewardId)) + ", but couldn't turn it "
-                                          + (on ? "on" : pause ? "paused" : "off") + " to match the other rewards (" + problem + ").";
-                }
                 state["rewardId"] = rewardId;
                 state["setting"] = 0;
                 next = RewardSettings.Length > 0 ? "setting" : "menu";
+                if (step == "add")
+                {
+                    // Keep the new reward closed while its settings are asked, so nobody redeems it
+                    // without its limits; it opens (if requests are on) once they're answered.
+                    bool pause = (string)config["rewardMethod"] == "pause";
+                    rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
+                    SaveConfig(config);
+                    string problem = SetRewardState(rewardId, false, pause);
+                    if (problem != null)
+                        state["notice"] = "Added " + RewardTitle(rewardId, RewardConfig(config, rewardId)) + ", but couldn't turn it "
+                                          + (pause ? "paused" : "off") + " while setting it up (" + problem + ").";
+                    if (next == "menu")
+                        MatchOtherRewards(config, rewardId, state);
+                    else
+                        state["matchWhenDone"] = true;
+                }
                 break;
             }
             case "setting":
@@ -829,6 +832,11 @@ public class CPHInline
                     state["setting"] = index + 1;
                     next = "setting";
                 }
+                else if (reward != null && (bool?)state["matchWhenDone"] == true)
+                {
+                    state.Remove("matchWhenDone");
+                    MatchOtherRewards(config, (string)state["rewardId"], state);
+                }
                 break;
             }
             case "button":
@@ -842,6 +850,18 @@ public class CPHInline
         CPH.SetGlobalVar(SetupContinueVar, true, false);
         CPH.RunAction(SetupAction, false);
         return true;
+    }
+
+    // A newly added reward, once its settings are saved: on if requests are on (any other W2P
+    // reward is usable), otherwise left paused or disabled like the rest.
+    private void MatchOtherRewards(JObject config, string rewardId, JObject state)
+    {
+        if (!RequestsAreOn(config, rewardId))
+            return;
+        string problem = SetRewardState(rewardId, true, (string)config["rewardMethod"] == "pause");
+        if (problem != null)
+            state["notice"] = "Couldn't turn " + RewardTitle(rewardId, RewardConfig(config, rewardId))
+                              + " on to match the other rewards (" + problem + "). Use !ttr to turn requests off and on again.";
     }
 
     private void EndSetup(string message)
