@@ -1,4 +1,4 @@
-#if DEBUG
+﻿#if DEBUG
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -446,8 +446,8 @@ internal static class SelfTest
         {
             await Task.Delay(250);
             await MainThread.Switch();
-        } while (Plugin.Core.debugBusy && DateTime.UtcNow < deadline);
-        if (Plugin.Core.debugBusy)
+        } while ((Plugin.Core.debugRestoreRunning || Plugin.Core.debugBusy) && DateTime.UtcNow < deadline);
+        if (Plugin.Core.debugRestoreRunning || Plugin.Core.debugBusy)
             throw new AbortTest($"still {what} after {RequestTimeoutSeconds}s");
         EnsureLobby();
     }

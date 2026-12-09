@@ -30,7 +30,7 @@ The new mod also works with an older import, but re-import to get the new chat r
 3. Go to Actions, click **\*\* W2P Setup**, then right-click its **Test** trigger and choose **Test Trigger**.
 4. Choose **Add a reward**, pick your reward, and answer its limits (or keep the defaults to use the mod's settings). You can add more than one reward, each with its own limits.
 5. In the same menu, choose whether rewards are **paused** or **disabled** while requests are off, and which Stream Deck button shows the request count. Choose **Done** when finished.
-6. Go to Servers/Clients > UDP Server, set **Port** to **12334** and turn **Auto Start** on.
+6. Go to Servers/Clients > UDP Server, set **Port** to **12334** and turn **Auto Start** on, then press **Start**.
 7. Go to Commands and enable **!w2ptoggle** (also **!toggletrackrequest** and **!ttr**, moderators only). Requests start off when Streamer.bot starts or a stream goes live.
 8. Use **!ttr** to turn requests on and try it out.
 
