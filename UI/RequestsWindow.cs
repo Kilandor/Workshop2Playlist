@@ -280,10 +280,10 @@ internal class RequestsWindow : IZeepGUIDrawer
         return paused ? $"{Title} - {count} (paused)" : $"{Title} - {count}";
     }
 
-    // One list line: position and track name.
-    internal static string LineText(int index, RequestQueue request)
+    // One list line: the track name.
+    internal static string LineText(RequestQueue request)
     {
-        return $"{index + 1}. {request.name}";
+        return request.name;
     }
 
     private static ImRect Row(ImRect content, int index, float rowHeight)
