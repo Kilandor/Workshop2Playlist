@@ -2,12 +2,18 @@
 /**
  * Zeepkist Workshop -> Playlist level lookup
  *
- * Primary source: ZeepCentraal GraphQL API (https://graphql.zeepki.st)
- * Fallback:       SteamCMD download + .zeeplevel parsing
+ * Request:  ?workshopUrl=<link>, where the link is a Steam Workshop item or a zeepki.st level
+ *           (https://zeepki.st/level/<xxHash>).
  *
- * Response: { status, code, levels: [ {UID, WorkshopID, Name, Author}, ... ], source }
+ * Primary source: ZeepCentraal GraphQL API (https://graphql.zeepki.st)
+ * Fallback:       SteamCMD download + .zeeplevel parsing (Steam links only)
+ *
+ * Response: { status, code, levels: [ {UID, WorkshopID, Name, Author, AuthorTime, CreatedAt, Hash}, ... ], source }
  * where source is "graphql" or "steamcmd", with "-cache" appended when served from cache.
- * Errors:   { status: "error", code, message }
+ * AuthorTime is the author medal time in seconds, CreatedAt the workshop upload time (ISO 8601)
+ * and Hash the level's zeepki.st id. When only SteamCMD knew the level, CreatedAt and Hash are
+ * null and AuthorTime comes from the level file (null when the level wasn't validated).
+ * Errors:   { status: "error", code, reason, message }, reason being "invalid", "notFound" or "error".
  *
  * Server-specific settings live in config.php next to this file (see config.example.php).
  *
@@ -77,13 +83,29 @@ function getSteamWorkshopId(string $url)
     return preg_match($pattern, $url, $m) ? $m[1] : false;
 }
 
-function sendJson(string $status, $data, int $statusCode, ?string $source = null): void
+/**
+ * The zeepki.st level id (xxHash, upper case) from a https://zeepki.st/level/<id> link, or false.
+ */
+function getZeepkistLevelHash(string $url)
+{
+    $pattern = '#^https?://(?:www\.)?zeepki\.st/level/([0-9A-Fa-f]{32})(?:[/?\#].*)?$#';
+    return preg_match($pattern, $url, $m) ? strtoupper($m[1]) : false;
+}
+
+/** Errors carry a reason code the mod passes on to Streamer.bot (refund wording). */
+function sendError(string $message, int $statusCode, string $reason = 'error'): void
+{
+    sendJson('error', $message, $statusCode, null, $reason);
+}
+
+function sendJson(string $status, $data, int $statusCode, ?string $source = null, string $reason = 'error'): void
 {
     http_response_code($statusCode);
     header('Content-Type: application/json; charset=utf-8');
 
     $out = ['status' => $status, 'code' => $statusCode];
     if ($status === 'error') {
+        $out['reason']  = $reason;
         $out['message'] = $data;
     } else {
         $out['levels'] = $data;
@@ -122,10 +144,11 @@ function oneLine(string $s): string
 // Cache (only successful results are stored)
 // ---------------------------------------------------------------------------
 
-function cacheGet(string $workshopId): ?array
+// The key is a workshop id, or "level-<hash>" for a zeepki.st level.
+function cacheGet(string $key): ?array
 {
     global $cachePath;
-    $file = "$cachePath/$workshopId.json";
+    $file = "$cachePath/$key.json";
     if (! is_file($file) || filemtime($file) < time() - CACHE_TTL) {
         return null;
     }
@@ -133,7 +156,7 @@ function cacheGet(string $workshopId): ?array
     return is_array($data) ? $data : null;
 }
 
-function cachePut(string $workshopId, array $payload): void
+function cachePut(string $key, array $payload): void
 {
     global $cachePath;
     if (! is_dir($cachePath)) {
@@ -141,10 +164,10 @@ function cachePut(string $workshopId, array $payload): void
     }
     $json = json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE);
     if ($json === false) {
-        writeLog("[WARN] Not caching workshop $workshopId: " . json_last_error_msg());
+        writeLog("[WARN] Not caching $key: " . json_last_error_msg());
         return;
     }
-    @file_put_contents("$cachePath/$workshopId.json", $json, LOCK_EX);
+    @file_put_contents("$cachePath/$key.json", $json, LOCK_EX);
 }
 
 // ---------------------------------------------------------------------------
@@ -163,10 +186,42 @@ query Workshop2Playlist_LevelsByWorkshopId($workshopId: BigInt!, $first: Int!, $
       name
       fileUid
       fileAuthor
+      validationTimeAuthor
+      createdAt
+      level {
+        xxHash
+      }
     }
     pageInfo {
       endCursor
       hasNextPage
+    }
+  }
+}
+GQL;
+
+// Every non-deleted workshop item holding the level, with how many levels each item has, so
+// the smallest download can be picked.
+const QUERY_LEVEL_BY_HASH = <<<'GQL'
+query Workshop2Playlist_LevelByHash($hash: String!) {
+  levels(condition: { xxHash: $hash }, first: 1) {
+    nodes {
+      xxHash
+      levelItems(condition: { deleted: false }, first: 100) {
+        nodes {
+          name
+          fileUid
+          fileAuthor
+          workshopId
+          validationTimeAuthor
+          createdAt
+          workshop {
+            levelItems(condition: { deleted: false }) {
+              totalCount
+            }
+          }
+        }
+      }
     }
   }
 }
@@ -268,18 +323,84 @@ function fetchLevelsFromGraphql(string $workshopId): array
             if (empty($node['fileUid'])) {
                 continue;
             }
-            $levels[] = [
-                'UID'        => $node['fileUid'],
-                'WorkshopID' => $workshopId,
-                'Name'       => $node['name'],
-                'Author'     => $node['fileAuthor'] !== '' ? $node['fileAuthor'] : 'Unknown',
-            ];
+            $levels[] = levelFromNode($node, $workshopId);
         }
 
         $after = $conn['pageInfo']['hasNextPage'] ? $conn['pageInfo']['endCursor'] : null;
     } while ($after !== null);
 
     return $levels;
+}
+
+/** One level entry of the response, from a GraphQL levelItem node. */
+function levelFromNode(array $node, string $workshopId): array
+{
+    $authorTime = $node['validationTimeAuthor'] ?? null;
+    return [
+        'UID'        => $node['fileUid'],
+        'WorkshopID' => $workshopId,
+        'Name'       => $node['name'],
+        'Author'     => ($node['fileAuthor'] ?? '') !== '' ? $node['fileAuthor'] : 'Unknown',
+        'AuthorTime' => is_numeric($authorTime) && $authorTime > 0 ? (float) $authorTime : null,
+        'CreatedAt'  => $node['createdAt'] ?? null,
+        'Hash'       => $node['level']['xxHash'] ?? null,
+    ];
+}
+
+/**
+ * The level behind a zeepki.st link, as a one-entry list (empty if ZeepCentraal doesn't know it).
+ * A level uploaded in several workshop items is taken from the item with the fewest levels, so
+ * the game downloads as little as possible (usually the single upload rather than a pack); the
+ * oldest upload wins a tie. Throws on API failure.
+ */
+function fetchLevelByHash(string $hash): array
+{
+    $data  = graphqlRequest('Workshop2Playlist_LevelByHash', QUERY_LEVEL_BY_HASH, ['hash' => $hash]);
+    $level = $data['levels']['nodes'][0] ?? null;
+    if (! is_array($level)) {
+        return [];
+    }
+
+    $best = null;
+    foreach ($level['levelItems']['nodes'] ?? [] as $node) {
+        if (empty($node['fileUid']) || empty($node['workshopId'])) {
+            continue;
+        }
+        $node['level'] = ['xxHash' => $level['xxHash'] ?? $hash];
+        $size = (int) ($node['workshop']['levelItems']['totalCount'] ?? PHP_INT_MAX);
+        $node['_size'] = $size > 0 ? $size : PHP_INT_MAX;
+        if ($best === null
+            || $node['_size'] < $best['_size']
+            || ($node['_size'] === $best['_size'] && strcmp((string) ($node['createdAt'] ?? ''), (string) ($best['createdAt'] ?? '')) < 0)) {
+            $best = $node;
+        }
+    }
+    return $best === null ? [] : [levelFromNode($best, (string) $best['workshopId'])];
+}
+
+/** Handles a zeepki.st link: GraphQL only, as there is no workshop id to fall back on. */
+function handleLevelHash(string $hash): void
+{
+    $cacheKey = "level-$hash";
+    if ($cached = cacheGet($cacheKey)) {
+        sendJson('success', $cached['levels'], 200, $cached['source'] . '-cache');
+        return;
+    }
+    try {
+        $levels = fetchLevelByHash($hash);
+    } catch (Throwable $e) {
+        writeLog("[ERROR] GraphQL lookup failed for level $hash: " . $e->getMessage());
+        sendError('Could not look up this zeepki.st level, please try again later', 502);
+        return;
+    }
+    if (! $levels) {
+        writeLog("[INFO] ZeepCentraal has no level $hash");
+        sendError('No level found for this zeepki.st link', 404, 'notFound');
+        return;
+    }
+    cachePut($cacheKey, ['source' => 'graphql', 'levels' => $levels]);
+    writeLog("[INFO] Returned level $hash (workshop {$levels[0]['WorkshopID']}) via graphql");
+    sendJson('success', $levels, 200, 'graphql');
 }
 
 // ---------------------------------------------------------------------------
@@ -326,16 +447,30 @@ function parseZeepLevel(string $filePath): ?array
         if (! isset($parsed['level']['UID'])) {
             return null;
         }
-        return ['UID' => $parsed['level']['UID'], 'Author' => $parsed['author']['name'] ?? 'Unknown'];
+        // "medals": { "isLegit": true, "author": 3.49, "gold": ... }
+        $medals = $parsed['medals'] ?? [];
+        $time   = $medals['author'] ?? null;
+        $legit  = ($medals['isLegit'] ?? true) !== false;
+        return [
+            'UID'        => $parsed['level']['UID'],
+            'Author'     => $parsed['author']['name'] ?? 'Unknown',
+            'AuthorTime' => $legit && is_numeric($time) && $time > 0 && is_finite((float) $time) ? (float) $time : null,
+        ];
     }
 
-    // Legacy CSV format: first line is "?,author,uid,..."
-    $firstLine = strtok($contents, "\n");
-    $parts     = $firstLine !== false ? str_getcsv(trim($firstLine)) : [];
+    // Legacy CSV format: first line is "?,author,uid,...", second the editor camera, third the
+    // medal times "author,gold,silver,bronze,...". A level that wasn't validated has no gold time.
+    $lines = preg_split('/\r?\n/', $contents, 4);
+    $parts = isset($lines[0]) ? str_getcsv(trim($lines[0])) : [];
     if (count($parts) < 3) {
         return null;
     }
-    return ['UID' => $parts[2], 'Author' => $parts[1]];
+    $medals = isset($lines[2]) ? str_getcsv(trim($lines[2])) : [];
+    $time   = $medals[0] ?? null;
+    $gold   = $medals[1] ?? null;
+    $valid  = is_numeric($time) && is_numeric($gold) && (float) $time > 0 && (float) $gold > 0
+        && is_finite((float) $time);
+    return ['UID' => $parts[2], 'Author' => $parts[1], 'AuthorTime' => $valid ? (float) $time : null];
 }
 
 /** Returns level list. Throws on failure. */
@@ -421,6 +556,9 @@ function fetchLevelsFromSteamCmd(string $workshopId, string $downloadPath, bool 
                 'WorkshopID' => $workshopId,
                 'Name'       => $file->getBasename('.' . $file->getExtension()),
                 'Author'     => $info['Author'],
+                'AuthorTime' => $info['AuthorTime'],
+                'CreatedAt'  => null,
+                'Hash'       => null,
             ];
         }
         return $levels;
@@ -436,11 +574,17 @@ function fetchLevelsFromSteamCmd(string $workshopId, string $downloadPath, bool 
 // ---------------------------------------------------------------------------
 
 $workshopUrl = (string) ($_GET['workshopUrl'] ?? '');
-$workshopId  = getSteamWorkshopId($workshopUrl);
 
+$levelHash = getZeepkistLevelHash($workshopUrl);
+if ($levelHash !== false) {
+    handleLevelHash($levelHash);
+    exit;
+}
+
+$workshopId = getSteamWorkshopId($workshopUrl);
 if ($workshopId === false) {
     writeLog('[ERROR] Invalid Workshop URL: ' . oneLine(substr($workshopUrl, 0, 300)));
-    sendJson('error', 'Invalid Workshop URL', 400);
+    sendError('Invalid Workshop or zeepki.st URL', 400, 'invalid');
     exit;
 }
 
@@ -472,18 +616,18 @@ if (! $levels) {
     } catch (ServerBusyException $e) {
         writeLog("[WARN] SteamCMD busy for workshop $workshopId: " . $e->getMessage());
         header('Retry-After: 30');
-        sendJson('error', 'Server is busy downloading another workshop item, please try again shortly', 503);
+        sendError('Server is busy downloading another workshop item, please try again shortly', 503);
         exit;
     } catch (Throwable $e) {
         writeLog("[ERROR] SteamCMD fallback failed for workshop $workshopId: " . $e->getMessage());
-        sendJson('error', 'Could not retrieve levels for this workshop item', 502);
+        sendError('Could not retrieve levels for this workshop item', 502);
         exit;
     }
 }
 
 if (! $levels) {
     writeLog("[ERROR] No levels found for workshop $workshopId");
-    sendJson('error', 'No .zeeplevel files found for this workshop item', 404);
+    sendError('No .zeeplevel files found for this workshop item', 404, 'notFound');
     exit;
 }
 

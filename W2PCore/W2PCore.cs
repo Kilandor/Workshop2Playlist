@@ -60,7 +60,7 @@ public partial class W2PCore
         queueWorkshopItem(workshopUrl, RequestInfo.Local(user, rewardId, redemptionId, randomPack));
     }
 
-    /// <param name="workshopUrl">A workshop link, or text containing one (what the viewer typed).</param>
+    /// <param name="workshopUrl">A Steam Workshop or zeepki.st link, or text containing one (what the viewer typed).</param>
     public void queueWorkshopItem(string workshopUrl, RequestInfo request)
     {
         // Remember the lobby the request came in for; it's refunded if the host leaves it first.
@@ -112,16 +112,20 @@ public partial class W2PCore
         }
 
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
-        // Accept the link anywhere in the text, in any of Steam's URL forms. A v2 request is
-        // what the viewer typed, so it needs a real Workshop link; v1 and local callers pass a
+        // Accept the link anywhere in the text, in any of Steam's URL forms, or a zeepki.st level
+        // link (one track, picked out of whichever workshop item holds it by the backend). A v2
+        // request is what the viewer typed, so it needs a real link; v1 and local callers pass a
         // URL that was already picked out, so it's used as given if it isn't in a known form.
         string foundUrl = RequestInfo.FindWorkshopUrl(workshopUrl);
+        string levelHash = foundUrl == null ? RequestInfo.FindLevelHash(workshopUrl) : null;
+        if (levelHash != null)
+            foundUrl = RequestInfo.LevelUrl(levelHash);
         workshopUrl = foundUrl ?? workshopUrl?.Trim() ?? "";
         string requestWorkshopId = null;
-        if ((foundUrl != null || request.Version < 2) && Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
+        if (levelHash == null && (foundUrl != null || request.Version < 2) && Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
             requestWorkshopId = HttpUtility.ParseQueryString(uri.Query)["id"];
 
-        var argsObj = statusArgs(request, requestWorkshopId);
+        var argsObj = statusArgs(request, requestWorkshopId, levelHash);
 
         // Tell Streamer.bot the request failed so it can be refunded. Every failure carries a
         // reason; "error" covers anything without a more specific one.
@@ -146,10 +150,10 @@ public partial class W2PCore
             return false;
 
         // A request without a link is invalid whatever the user's limit, so check it first.
-        if (string.IsNullOrEmpty(requestWorkshopId))
+        if (string.IsNullOrEmpty(requestWorkshopId) && levelHash == null)
         {
-            Utilities.Log("Invalid workshop URL: "+workshopUrl, Utilities.LogLevel.Error);
-            Utilities.sendMessenger("Invalid workshop URL.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
+            Utilities.Log("No Steam Workshop or zeepki.st link in request: "+workshopUrl, Utilities.LogLevel.Error);
+            Utilities.sendMessenger("Invalid workshop or zeepki.st link.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             argsObj["reason"] = "invalid";
             sendRedemptionFailure();
             return false;
@@ -197,6 +201,7 @@ public partial class W2PCore
                 {
                     string lastAuthor = "";
                     string lastTrack = "";
+                    JObject lastLevel = null;
                     
                     //get a list of all the UID's in the playlist
                     var playlistUids = ZeepkistNetwork.CurrentLobby.Playlist
@@ -316,6 +321,7 @@ public partial class W2PCore
                         Utilities.Log($"Added level {name} by {author} (UID={uid}, WorkshopID={workshopId})", Utilities.LogLevel.Info);
                         lastAuthor = author;
                         lastTrack = name;
+                        lastLevel = level;
                     }
                     saveQueue();
                     
@@ -337,6 +343,7 @@ public partial class W2PCore
                         argsObj["count"] = levels.Count;
                         argsObj["trackName"] = lastTrack;
                         argsObj["author"] = lastAuthor;
+                        addLevelDetails(argsObj, lastLevel, levels.Count);
                         sendStatus(request, argsObj, true);
                     }
                     return true;
@@ -344,6 +351,10 @@ public partial class W2PCore
             }
             else if (status == "error")
             {
+                // The backend says why when it knows (no such level, not a link it understands).
+                string reason = data["reason"]?.ToString();
+                if (reason == "notFound" || reason == "invalid")
+                    argsObj["reason"] = reason;
                 Utilities.Log("Server responded error: "+data["message"]+"\n URL: "+workshopUrl, Utilities.LogLevel.Error);
                 Utilities.sendMessenger(data["message"]?.ToString() ?? "Server returned an error.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             }
@@ -991,7 +1002,8 @@ public partial class W2PCore
     }
 
     // The W2PHandleRedmptionStatus arguments for a request; filled in further as it's handled.
-    private static JObject statusArgs(RequestInfo request, string workshopId)
+    // "id" is what the viewer asked for: the workshop id, or the zeepki.st level id ("idType" says which).
+    private static JObject statusArgs(RequestInfo request, string workshopId, string levelHash = null)
     {
         return new JObject
         {
@@ -1000,8 +1012,29 @@ public partial class W2PCore
             ["rewardId"] = request.RewardId,
             ["redemptionId"] = request.RedemptionId,
             ["source"] = request.Source,
-            ["workshopId"] = workshopId
+            ["workshopId"] = workshopId,
+            ["id"] = levelHash ?? workshopId,
+            ["idType"] = levelHash != null ? "zeepkist" : "workshop"
         };
+    }
+
+    // Details of the added level from the backend, for the chat reply and custom triggers: the
+    // workshop item it came from and, for a single track, its author time and upload date.
+    private static void addLevelDetails(JObject argsObj, JObject level, int count)
+    {
+        if (level == null)
+            return;
+        if (argsObj["workshopId"] == null || argsObj["workshopId"].Type == JTokenType.Null)
+            argsObj["workshopId"] = level["WorkshopID"]?.ToString();
+        if (count != 1)
+            return;
+        if (level["Hash"]?.Type == JTokenType.String)
+            argsObj["levelHash"] = (string)level["Hash"];
+        if (level["AuthorTime"]?.Type is JTokenType.Float or JTokenType.Integer)
+            argsObj["authorTime"] = (double)level["AuthorTime"];
+        // A date token, so it reaches Streamer.bot in ISO 8601 whatever the PC's culture.
+        if (level["CreatedAt"] is JValue { Type: not JTokenType.Null } created)
+            argsObj["createdAt"] = created;
     }
 
     private static void sendStatus(RequestInfo request, JObject argsObj, bool added, string reason = null)

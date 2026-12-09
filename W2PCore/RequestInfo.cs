@@ -107,4 +107,23 @@ public class RequestInfo
             ? $"https://steamcommunity.com/sharedfiles/filedetails/?id={match.Groups[1].Value}"
             : null;
     }
+
+    // zeepki.st level pages: the id is the level's xxHash (32 hex digits).
+    private static readonly Regex ZeepkistLevelLink = new Regex(
+        @"https?://(?:www\.)?zeepki\.st/level/([0-9a-f]{32})(?![0-9a-z])",
+        RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Finds a zeepki.st level link anywhere in what the viewer typed and returns the level's id
+    /// (upper case, as zeepki.st shows it), or null if there is none.
+    /// </summary>
+    public static string FindLevelHash(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+        Match match = ZeepkistLevelLink.Match(text);
+        return match.Success ? match.Groups[1].Value.ToUpperInvariant() : null;
+    }
+
+    public static string LevelUrl(string levelHash) => "https://zeepki.st/level/" + levelHash;
 }
