@@ -43,6 +43,11 @@ internal class SavedQueueFile
 public partial class W2PCore
 {
     private const string QueueFileName = "request-queue.json";
+    // A new lobby sends its own playlist (more than once) in its first seconds; an auto-restore
+    // waits this long so its playlist change doesn't collide with those.
+    private const float AutoRestoreDelaySeconds = 8f;
+    // Times the playlist is sent again when restored tracks are missing from it afterwards.
+    private const int RestoreSendAttempts = 3;
     // Saved requests waiting to be restored, oldest first; null when there is nothing to restore.
     private List<SavedRequest> pendingRestore;
     private bool restoreRunning;
@@ -142,7 +147,7 @@ public partial class W2PCore
         bool createdHere = createdLobbyId != null && lobbyId == createdLobbyId;
         if (createdHere && Plugin.Instance.restoreQueueEnabled.Value)
         {
-            startRestore();
+            startRestore(AutoRestoreDelaySeconds);
             return;
         }
         if (restoreHintLobbyId == lobbyId)
@@ -173,21 +178,26 @@ public partial class W2PCore
     }
 
     // Queued with the other requests, so it never overtakes requests that are still being added.
-    private void startRestore()
+    private void startRestore(float delaySeconds = 0f)
     {
         restoreRunning = true;
         playedDuringRestore.Clear();
         string lobbyId = ZeepkistNetwork.CurrentLobby.ID;
-        pendingWorkshopRequests.Enqueue(() => restoreSavedQueue(lobbyId));
+        pendingWorkshopRequests.Enqueue(() => restoreSavedQueue(lobbyId, delaySeconds));
         if (!processingWorkshopRequests)
             processWorkshopRequests().Forget("Process workshop requests");
     }
 
-    private async Task restoreSavedQueue(string lobbyId)
+    private async Task restoreSavedQueue(string lobbyId, float delaySeconds)
     {
         bool handedOff = false;
         try
         {
+            if (delaySeconds > 0f)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
+                await MainThread.Switch();
+            }
             var saved = pendingRestore;
             if (saved == null)
                 return;
@@ -317,12 +327,39 @@ public partial class W2PCore
     {
         try
         {
-            bool sent = added == 0 || await asyncUpdateServerPlaylist();
-            await MainThread.Switch();
-            // A reset or leaving the lobby already dealt with the queue and the saved requests.
-            if (generation != restoreGeneration || pendingRestore != saved)
-                return;
-            if (!sent || !Utilities.CanControlPlaylist() || ZeepkistNetwork.CurrentLobby?.ID != lobbyId)
+            // Send the playlist, then check the restored tracks are really on it: the server can
+            // reject a change ("too fast") or the game can replace the playlist meanwhile. Missing
+            // tracks are added and sent again a few times before giving up.
+            bool onPlaylist = false;
+            bool lost = false;
+            bool needSend = added > 0;
+            for (int attempt = 0; attempt < RestoreSendAttempts; attempt++)
+            {
+                bool sent = !needSend || await asyncUpdateServerPlaylist();
+                await MainThread.Switch();
+                // A reset or leaving the lobby already dealt with the queue and the saved requests.
+                if (generation != restoreGeneration || pendingRestore != saved)
+                    return;
+                if (!sent || !Utilities.CanControlPlaylist() || ZeepkistNetwork.CurrentLobby?.ID != lobbyId)
+                {
+                    lost = true;
+                    break;
+                }
+                var playlist = ZeepkistNetwork.CurrentLobby.Playlist;
+                var present = playlist.Select(l => l.UID).ToHashSet();
+                // Requests played or removed meanwhile are no longer in the queue and don't count.
+                var missing = restored.Where(r => requestQueue.Contains(r) && !present.Contains(r.uid)).ToList();
+                if (missing.Count == 0)
+                {
+                    onPlaylist = true;
+                    break;
+                }
+                Utilities.Log($"{missing.Count} restored track(s) aren't on the playlist after sending it; adding them again (attempt {attempt + 1}).", Utilities.LogLevel.Warning);
+                foreach (var request in missing)
+                    MultiplayerApi.AddLevelToPlaylist(new PlaylistItem(request.uid, request.workshopId, request.name, request.author), false);
+                needSend = true;
+            }
+            if (!onPlaylist)
             {
                 foreach (var request in restored)
                     requestQueue.Remove(request);
@@ -331,7 +368,11 @@ public partial class W2PCore
                 if (saved.Count == 0)
                     pendingRestore = null;
                 updateRequestQueueCount();
-                Utilities.Log("Lost control of the playlist before the restored requests went out; they stay saved.", Utilities.LogLevel.Warning);
+                foreach (var request in restored)
+                    requestedUids.Remove(request.uid);
+                Utilities.Log(lost
+                    ? "Lost control of the playlist before the restored requests went out; they stay saved."
+                    : "The restored tracks didn't stay on the playlist; the requests stay saved.", Utilities.LogLevel.Warning);
                 if (pendingRestore != null)
                     Utilities.SendLocalChatMessage("The saved requests couldn't be restored. Type /w2p restore to try again while hosting.");
                 return;
