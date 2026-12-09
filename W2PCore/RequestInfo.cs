@@ -126,4 +126,23 @@ public class RequestInfo
     }
 
     public static string LevelUrl(string levelHash) => "https://zeepki.st/level/" + levelHash;
+
+    private static readonly Regex Whitespace = new Regex(@"\s+");
+
+    /// <summary>
+    /// What the viewer typed as a search (a track name, "name by author" or "by author"), on one
+    /// line with single spaces, or null if it's empty or looks like a link the mod doesn't know.
+    /// The backend does the matching.
+    /// </summary>
+    public static string SearchText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+        string search = Whitespace.Replace(text, " ").Trim();
+        if (search.IndexOf("://", System.StringComparison.Ordinal) >= 0
+            || search.IndexOf("steamcommunity.com", System.StringComparison.OrdinalIgnoreCase) >= 0
+            || search.IndexOf("zeepki.st", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            return null;
+        return search.Length > 100 ? search.Substring(0, 100) : search;
+    }
 }

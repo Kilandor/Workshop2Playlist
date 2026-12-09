@@ -40,6 +40,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> restoreQueueEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
     public ConfigEntry<bool> autoQueueStayOn;
+    public ConfigEntry<bool> searchRequestsEnabled;
 
     public ConfigEntry<bool> requestsWindowEnabled;
     public ConfigEntry<bool> requestsWindowShowList;
@@ -163,6 +164,8 @@ public class Plugin : BaseUnityPlugin
             "Carry waiting requests over when you load a different playlist.");
         preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,
             "Download requested tracks before adding them to the playlist.");
+        searchRequestsEnabled = Bind("2. Requests", "Search by name", true,
+            "Requests without a link search for a track by name, \"name by author\" or \"by author\". Only a search that finds exactly one track is added; otherwise it's refunded.");
         restoreQueueEnabled = Bind("2. Requests", "Auto-restore in new lobbies", true,
             "Waiting requests are always saved. When you create a lobby, bring them back on their own, adding missing tracks to the playlist again. Anywhere else, or with this off, use /w2p restore.");
 

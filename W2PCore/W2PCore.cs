@@ -112,6 +112,7 @@ public partial class W2PCore
         }
 
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
+        string apiSearchBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?search=";
         // Accept the link anywhere in the text, in any of Steam's URL forms, or a zeepki.st level
         // link (one track, picked out of whichever workshop item holds it by the backend). A v2
         // request is what the viewer typed, so it needs a real link; v1 and local callers pass a
@@ -120,12 +121,21 @@ public partial class W2PCore
         string levelHash = foundUrl == null ? RequestInfo.FindLevelHash(workshopUrl) : null;
         if (levelHash != null)
             foundUrl = RequestInfo.LevelUrl(levelHash);
+        // No link: search for a track by name or author instead (the backend matches it).
+        string searchText = foundUrl == null && Plugin.Instance.searchRequestsEnabled.Value
+            ? RequestInfo.SearchText(workshopUrl)
+            : null;
         workshopUrl = foundUrl ?? workshopUrl?.Trim() ?? "";
         string requestWorkshopId = null;
-        if (levelHash == null && (foundUrl != null || request.Version < 2) && Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
+        if (levelHash == null && searchText == null && (foundUrl != null || request.Version < 2) && Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
             requestWorkshopId = HttpUtility.ParseQueryString(uri.Query)["id"];
 
         var argsObj = statusArgs(request, requestWorkshopId, levelHash);
+        if (searchText != null)
+        {
+            argsObj["idType"] = "search";
+            argsObj["query"] = searchText;
+        }
 
         // Tell Streamer.bot the request failed so it can be refunded. Every failure carries a
         // reason; "error" covers anything without a more specific one.
@@ -150,11 +160,12 @@ public partial class W2PCore
             return false;
 
         // A request without a link is invalid whatever the user's limit, so check it first.
-        if (string.IsNullOrEmpty(requestWorkshopId) && levelHash == null)
+        if (string.IsNullOrEmpty(requestWorkshopId) && levelHash == null && searchText == null)
         {
             Utilities.Log("No Steam Workshop or zeepki.st link in request: "+workshopUrl, Utilities.LogLevel.Error);
             Utilities.sendMessenger("Invalid workshop or zeepki.st link.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
-            argsObj["reason"] = "invalid";
+            // With search turned off, only a link will do, and the reply should say so.
+            argsObj["reason"] = Plugin.Instance.searchRequestsEnabled.Value ? "invalid" : "linkOnly";
             sendRedemptionFailure();
             return false;
         }
@@ -173,7 +184,12 @@ public partial class W2PCore
         try
         {
             // Fetch the API response
-            HttpResponseMessage response = await httpClient.GetAsync(apiUrlBase+Uri.EscapeDataString(workshopUrl));
+            string apiUrl = searchText != null
+                ? apiSearchBase + Uri.EscapeDataString(searchText)
+                : apiUrlBase + Uri.EscapeDataString(workshopUrl);
+            if (searchText != null)
+                Utilities.Log($"Searching for a track: {searchText}", Utilities.LogLevel.Info);
+            HttpResponseMessage response = await httpClient.GetAsync(apiUrl);
             string responseBody = await response.Content.ReadAsStringAsync();
             // The await above can resume on a thread-pool thread; everything below
             // touches the playlist and game UI, so continue on the main thread.
@@ -351,10 +367,18 @@ public partial class W2PCore
             }
             else if (status == "error")
             {
-                // The backend says why when it knows (no such level, not a link it understands).
+                // The backend says why when it knows (no such level, not a link it understands,
+                // a search that matched several tracks).
                 string reason = data["reason"]?.ToString();
-                if (reason == "notFound" || reason == "invalid")
+                if (reason == "notFound" || reason == "invalid" || reason == "ambiguous" || reason == "tooShort")
                     argsObj["reason"] = reason;
+                if (reason == "ambiguous")
+                {
+                    argsObj["matches"] = data["matches"]?.ToString() ?? "";
+                    argsObj["examples"] = data["examples"] is JArray examples
+                        ? string.Join("; ", examples.Select(e => e.ToString()))
+                        : "";
+                }
                 Utilities.Log("Server responded error: "+data["message"]+"\n URL: "+workshopUrl, Utilities.LogLevel.Error);
                 Utilities.sendMessenger(data["message"]?.ToString() ?? "Server returned an error.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Error);
             }
@@ -1026,6 +1050,9 @@ public partial class W2PCore
             return;
         if (argsObj["workshopId"] == null || argsObj["workshopId"].Type == JTokenType.Null)
             argsObj["workshopId"] = level["WorkshopID"]?.ToString();
+        // A search found this level: report its zeepki.st id.
+        if ((argsObj["id"] == null || argsObj["id"].Type == JTokenType.Null) && level["Hash"]?.Type == JTokenType.String)
+            argsObj["id"] = (string)level["Hash"];
         if (count != 1)
             return;
         if (level["Hash"]?.Type == JTokenType.String)

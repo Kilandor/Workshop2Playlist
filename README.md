@@ -10,6 +10,7 @@ ZtreamerBot&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Mod.io](https://mod.io/g/zeepkist/m/zt
 - Auto add track to the playlist from Steam Workshop links, or from [zeepki.st](https://zeepki.st) level links (`https://zeepki.st/level/<id>`) to request one track, including a single track out of a pack<br />
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks.png)
   ![](https://zeepkist.kilandor.com/mods/workshop2playlist/images/added_tracks_2.png)
+- Request by name (on by default, "Search by name"): a request without a link searches [zeepki.st](https://zeepki.st) for the track. See [Requesting by name](#requesting-by-name)
 - Integration with Ztreamer to allow for automatic redeems with channel points or commands. This is utilized through Streamerbot
 - Integration with Zua for in game commands for submission
 - Configure the maximum number of tracks to import from packs; they are picked at random, or in pack order with "Random pack selection" off
@@ -41,10 +42,18 @@ The commands are disabled by the import, so enable the ones you use again.
 
 Viewers can type a Steam Workshop or zeepki.st link on its own or inside a sentence; the mod finds the link. A zeepki.st link adds just that one track, even when it's part of a pack. Invalid links, tracks that can't be found, duplicates, requests from a viewer who already has the most requests allowed waiting, and requests that arrive while you aren't hosting are refunded with a chat message saying why. A pack is added as long as the viewer has at least one request slot left: if it's trimmed to fit their remaining slots, the reward is still charged. A redeem the game doesn't answer (for example because it's closed) is refunded after 20 seconds.
 
+### Requesting by name
+Instead of a link, viewers can type:
+- a track name, e.g. `black hole sun`
+- a track name and its author, e.g. `black hole sun by kilandor`
+- an author, e.g. `by kilandor` (only useful when the author has one track)
+
+Case doesn't matter. An exact name (or author) wins over one that only contains the text, and that wins over one that has all the words in any order, ignoring punctuation (`100 follower collab` finds "100 Follower - Collab"), and the same track uploaded both on its own and in a pack counts once. If exactly one track matches it's added; if several match, the request is refunded and chat lists a few of them so the viewer can be more specific. Names and authors need at least 3 characters. Searches only find tracks [zeepki.st](https://zeepki.st) knows about.
+
 ### How it's built
 All of the Streamer.bot logic is one C# file, **[StreamerBot/W2P.cs](StreamerBot/W2P.cs)**, held by the **W2P Core** action. Every other action only calls one of its methods. The import string is built from **[StreamerBot/Workshop2Playlist.sb.json](StreamerBot/Workshop2Playlist.sb.json)** by **StreamerBot/Build-Export.ps1**, which can also decode an `.sb` file with `-Decode`.
 
-For your own alerts or overlays, the import adds custom triggers under **Custom > Workshop2Playlist**: **W2P Request Added**, **W2P Request Refused** and **W2P Queue Count**. **W2P Queue Count** carries `w2pQueueCount`, the number of tracks waiting (a pack adds one per track). **W2P Request Added** and **W2P Request Refused** carry `w2pUser`, `w2pReason`, `w2pSource`, `w2pRefunded`, `w2pTrackName`, `w2pAuthor`, `w2pCount`, `w2pWorkshopId` and `w2pId` (the workshop id or zeepki.st level id that was requested). For a single track that was added, `w2pAuthorTime` (author medal time in seconds) and `w2pCreatedAt` (workshop upload date) are filled in too, when the backend knows them. When it had to fall back to SteamCMD, `w2pCreatedAt` is empty and `w2pAuthorTime` comes from the level file (empty if the level wasn't validated).
+For your own alerts or overlays, the import adds custom triggers under **Custom > Workshop2Playlist**: **W2P Request Added**, **W2P Request Refused** and **W2P Queue Count**. **W2P Queue Count** carries `w2pQueueCount`, the number of tracks waiting (a pack adds one per track). **W2P Request Added** and **W2P Request Refused** carry `w2pUser`, `w2pReason`, `w2pSource`, `w2pRefunded`, `w2pTrackName`, `w2pAuthor`, `w2pCount`, `w2pWorkshopId` and `w2pId` (the workshop id or zeepki.st level id that was requested; for a request by name, the zeepki.st id of the track that was found, empty if none was). A request by name also carries `w2pQuery`, the text the viewer typed. For a single track that was added, `w2pAuthorTime` (author medal time in seconds) and `w2pCreatedAt` (workshop upload date) are filled in too, when the backend knows them. When it had to fall back to SteamCMD, `w2pCreatedAt` is empty and `w2pAuthorTime` comes from the level file (empty if the level wasn't validated).
 
 ## Stream Deck Setup
 1. Use the [Elgato Marketplace](https://marketplace.elgato.com/product/streamerbot-5c942a07-4bf6-4207-a2f2-f8599c398f2a) to install the Streamer.bot plugin.
