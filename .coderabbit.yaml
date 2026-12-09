@@ -11,6 +11,8 @@ reviews:
   sequence_diagrams: false
   auto_review:
     enabled: true
+    # Review a PR when it opens; later pushes wait for "@coderabbitai review".
+    auto_incremental_review: false
     drafts: false
     ignore_title_keywords:
       - WIP
