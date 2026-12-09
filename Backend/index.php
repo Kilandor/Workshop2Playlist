@@ -412,12 +412,17 @@ function handleLevelHash(string $hash): void
 
 const SEARCH_MIN_LENGTH = 3;   // characters, for the name and for the author
 const SEARCH_MAX_LENGTH = 100;
-const SEARCH_PAGE       = 50;  // level items looked at per search step
+const SEARCH_PAGE       = 50;  // level items looked at per request
+const SEARCH_MAX_PAGES  = 4;   // pages looked at per search step before calling it ambiguous
 
 const QUERY_SEARCH = <<<'GQL'
-query Workshop2Playlist_Search($filter: LevelItemFilter!, $first: Int!) {
-  levelItems(first: $first, filter: $filter, orderBy: [CREATED_AT_ASC, ID_ASC]) {
+query Workshop2Playlist_Search($filter: LevelItemFilter!, $first: Int!, $after: Cursor) {
+  levelItems(first: $first, after: $after, filter: $filter, orderBy: [CREATED_AT_ASC, ID_ASC]) {
     totalCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
     nodes {
       name
       fileAuthor
@@ -472,12 +477,16 @@ function parseSearch(string $text): array
  *   Author only: author equal, then author containing the text.
  * - The same level uploaded in several workshop items (a single and a pack) counts once.
  * - "<name> by <author>" that matches nothing is tried once more as a plain name, for track
- *   names that contain " by ".
+ *   names that contain " by ". With $plainName the text is only searched as a name (used when
+ *   the name or author part is too short to search for, as in "Stand by Me").
  * Exactly one level is a match; more than one is ambiguous and the viewer is asked to be
  * more specific. Throws on API failure.
  */
-function searchLevels(string $text): SearchResult
+function searchLevels(string $text, bool $plainName = false): SearchResult
 {
+    if ($plainName) {
+        return searchSteps($text, null);
+    }
     [$name, $author] = parseSearch($text);
     $result = searchSteps($name, $author);
     if ($result->matches === 0 && $name !== null && $author !== null) {
@@ -487,9 +496,10 @@ function searchLevels(string $text): SearchResult
 }
 
 /**
- * The words of a search, for matching them in any order: split on spaces and punctuation,
- * words of one character dropped, at most 8. Empty when there are fewer than two words (the
- * "containing the text" step already covers one).
+ * The words of a search, for matching them in any order: split on spaces and punctuation.
+ * Every word is kept, so a word that tells two tracks apart ("Formula 1" and "Formula 2") is
+ * never dropped. Empty when the "containing the text" step already covers it: a single word
+ * that punctuation didn't change.
  */
 function searchWords(string $text): array
 {
@@ -497,11 +507,12 @@ function searchWords(string $text): array
     if (! is_array($words)) {
         return [];
     }
-    $long = function_exists('mb_strlen')
-        ? function (string $w): bool { return mb_strlen($w) > 1; }
-        : function (string $w): bool { return strlen($w) > 1; };
-    $words = array_slice(array_values(array_unique(array_filter($words, $long))), 0, 8);
-    return count($words) > 1 ? $words : [];
+    $lower = function_exists('mb_strtolower') ? 'mb_strtolower' : 'strtolower';
+    $words = array_values(array_unique(array_map($lower, $words)));
+    if (count($words) === 1 && $words[0] === $lower(trim($text))) {
+        return [];
+    }
+    return $words;
 }
 
 function searchSteps(?string $name, ?string $author): SearchResult
@@ -538,20 +549,31 @@ function searchSteps(?string $name, ?string $author): SearchResult
 
     foreach ($steps as $conditions) {
         $filter = ['deleted' => ['equalTo' => false], 'and' => $conditions];
-        $data = graphqlRequest('Workshop2Playlist_Search', QUERY_SEARCH, [
-            'filter' => $filter,
-            'first'  => SEARCH_PAGE,
-        ]);
-        $conn = $data['levelItems'] ?? null;
-        if (! is_array($conn)) {
-            throw new RuntimeException('GraphQL response missing levelItems');
-        }
-
         $levels = []; // xxHash => "Name by Author"
-        foreach ($conn['nodes'] as $node) {
-            $hash = $node['level']['xxHash'] ?? '';
-            if ($hash !== '' && ! isset($levels[$hash])) {
-                $levels[$hash] = $node['name'] . ' by ' . (($node['fileAuthor'] ?? '') !== '' ? $node['fileAuthor'] : 'Unknown');
+        $after  = null;
+        $more   = false;
+        // The same level can be in many items (a single and packs), so keep reading pages
+        // until a second level shows up or the items run out.
+        for ($page = 0; $page < SEARCH_MAX_PAGES; $page++) {
+            $data = graphqlRequest('Workshop2Playlist_Search', QUERY_SEARCH, [
+                'filter' => $filter,
+                'first'  => SEARCH_PAGE,
+                'after'  => $after,
+            ]);
+            $conn = $data['levelItems'] ?? null;
+            if (! is_array($conn)) {
+                throw new RuntimeException('GraphQL response missing levelItems');
+            }
+            foreach ($conn['nodes'] as $node) {
+                $hash = $node['level']['xxHash'] ?? '';
+                if ($hash !== '' && ! isset($levels[$hash])) {
+                    $levels[$hash] = $node['name'] . ' by ' . (($node['fileAuthor'] ?? '') !== '' ? $node['fileAuthor'] : 'Unknown');
+                }
+            }
+            $more  = ! empty($conn['pageInfo']['hasNextPage']);
+            $after = $conn['pageInfo']['endCursor'] ?? null;
+            if (count($levels) > 1 || ! $more || $after === null) {
+                break;
             }
         }
         if (! $levels) {
@@ -560,12 +582,12 @@ function searchSteps(?string $name, ?string $author): SearchResult
 
         $result          = new SearchResult();
         $result->matches = count($levels);
-        $result->more    = (int) ($conn['totalCount'] ?? 0) > count($conn['nodes']);
-        if ($result->matches === 1 && ! $result->more) {
+        $result->more    = $more;
+        if ($result->matches === 1 && ! $more) {
             $result->hash = (string) array_keys($levels)[0];
         } else {
             $result->examples = array_slice(array_values($levels), 0, 3);
-            // A single level on this page but more items beyond it: still ambiguous.
+            // Still one level after every page looked at, with items left: can't tell.
             if ($result->matches === 1) {
                 $result->matches = 2;
             }
@@ -589,6 +611,11 @@ function handleSearch(string $raw): void
     $tooShort = function (?string $s): bool {
         return $s !== null && (function_exists('mb_strlen') ? mb_strlen($s) : strlen($s)) < SEARCH_MIN_LENGTH;
     };
+    // "Stand by Me": "Me" is too short for an author, so search the whole text as a name.
+    $plainName = $name !== null && $author !== null && ($tooShort($name) || $tooShort($author));
+    if ($plainName) {
+        [$name, $author] = [$text, null];
+    }
     if ($text === '' || $tooShort($name) || $tooShort($author)) {
         writeLog('[INFO] Search too short: ' . oneLine($text));
         sendError('Search for at least ' . SEARCH_MIN_LENGTH . ' characters of a track name or author', 400, 'invalid');
@@ -600,7 +627,7 @@ function handleSearch(string $raw): void
     $hash     = $cached['hash'] ?? null;
     if ($hash === null) {
         try {
-            $result = searchLevels($text);
+            $result = searchLevels($text, $plainName);
         } catch (Throwable $e) {
             writeLog('[ERROR] GraphQL search failed for "' . oneLine($text) . '": ' . $e->getMessage());
             sendError('Could not search for tracks, please try again later', 502);
