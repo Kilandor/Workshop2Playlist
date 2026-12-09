@@ -42,7 +42,6 @@ public class Plugin : BaseUnityPlugin
 
     public ConfigEntry<bool> requestsWindowEnabled;
     public ConfigEntry<bool> requestsWindowShowList;
-    public ConfigEntry<RequestListStyle> requestsWindowListStyle;
     public ConfigEntry<bool> requestsWindowHideWhenEmpty;
     public ConfigEntry<float> requestsWindowOpacity;
     public ConfigEntry<int> requestsWindowWidth;
@@ -53,6 +52,7 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<Color> requestsWindowBackgroundColor;
     public ConfigEntry<Color> requestsWindowTitleBarColor;
     public ConfigEntry<Color> requestsWindowTextColor;
+    public ConfigEntry<Color> requestsWindowSeparatorColor;
     private RequestsWindow requestsWindow;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
@@ -176,8 +176,6 @@ public class Plugin : BaseUnityPlugin
             "Show a window with the requests still waiting while you host.");
         requestsWindowHideWhenEmpty = Bind("5. Requests window", "Hide when empty", true,
             "Hide the window while no requests are waiting.");
-        requestsWindowListStyle = Bind("5. Requests window", "List style", RequestListStyle.Sections,
-            "Sections: the next track under a \"Next\" line and the rest under \"Upcoming\". Numbered: 1. 2. 3.");
         requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
             "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
             new AcceptableValueRange<float>(0.1f, 1f));
@@ -204,6 +202,8 @@ public class Plugin : BaseUnityPlugin
             "Title and track text.");
         requestsWindowTitleBarColor = Bind("6. Window style", "Custom title bar", new Color(0.16f, 0.16f, 0.2f),
             "Title bar background (Opacity applies too).");
+        requestsWindowSeparatorColor = Bind("6. Window style", "Separator color", new Color(1f, 0.773f, 0.192f),
+            "The \"Next\" and \"Upcoming\" lines and labels, in both color modes.");
         requestsWindowCopyThemeColors.SettingChanged += (_, _) => requestsWindow?.CopyThemeColors();
 
         // 9. Dev / Debug
