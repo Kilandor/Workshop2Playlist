@@ -7,14 +7,18 @@ using HarmonyLib;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using Workshop2Playlist.Commands;
+using Workshop2Playlist.UI;
 using ZeepSDK.ChatCommands;
 using ZeepSDK.Racing;
 using ZeepSDK.Scripting;
+using ZeepSDK.Settings;
+using ZeepSDK.Storage;
+using ZeepSDK.UI;
 
 namespace Workshop2Playlist;
 
 [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
-[BepInDependency("ZeepSDK")]
+[BepInDependency("ZeepSDK", "2.7.6")] // settings tabs need 2.7.6
 [BepInDependency("ZtreamerBot")]
 public class Plugin : BaseUnityPlugin
 {
@@ -35,12 +39,30 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> preDownloadEnabled;
     public ConfigEntry<bool> autoQueueEnabled;
     public ConfigEntry<bool> autoQueueStayOn;
+
+    public ConfigEntry<bool> requestsWindowEnabled;
+    public ConfigEntry<bool> requestsWindowShowList;
+    public ConfigEntry<bool> requestsWindowHideWhenEmpty;
+    public ConfigEntry<int> requestsWindowMaxTracks;
+    public ConfigEntry<float> requestsWindowOpacity;
+    public ConfigEntry<int> requestsWindowWidth;
+    public ConfigEntry<int> requestsWindowHeight;
+    public ConfigEntry<WindowColorMode> requestsWindowColorMode;
+    public ConfigEntry<bool> requestsWindowCopyThemeColors;
+    public ConfigEntry<int> requestsWindowCornerRadius;
+    public ConfigEntry<Color> requestsWindowBackgroundColor;
+    public ConfigEntry<Color> requestsWindowTitleBarColor;
+    public ConfigEntry<Color> requestsWindowTextColor;
+    public ConfigEntry<Color> requestsWindowNextSeparatorColor;
+    public ConfigEntry<Color> requestsWindowUpcomingSeparatorColor;
+    private RequestsWindow requestsWindow;
     
     public static ConfigEntry<KeyCode> keyQueueNext { get; private set; }
     public static ConfigEntry<KeyCode> keySkipNext { get; private set; }
     public static ConfigEntry<KeyCode> keyResetQueue { get; private set; }
     public static ConfigEntry<KeyCode> keyPauseRequests { get; private set; }
     public static ConfigEntry<KeyCode> keyToggleShuffle { get; private set; }
+    public static ConfigEntry<KeyCode> keyToggleRequestsWindow { get; private set; }
     
 
     private void Awake()
@@ -49,6 +71,7 @@ public class Plugin : BaseUnityPlugin
         Core = new W2PCore();
         baseLogger = Logger;
         ConfigSetup();
+        SettingsTabs();
 
         harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
         harmony.PatchAll();
@@ -70,6 +93,9 @@ public class Plugin : BaseUnityPlugin
         
         //Register Zua Functions
         ScriptingApi.RegisterFunction<ZuaFunctions.AddWorkshopItem>();
+
+        requestsWindow = new RequestsWindow(StorageApi.CreateModStorage(this));
+        UIApi.AddZeepGUIDrawer(requestsWindow);
        
         Logger.LogInfo($"Plugin {MyPluginInfo.PLUGIN_GUID} is loaded!");
     }
@@ -79,6 +105,12 @@ public class Plugin : BaseUnityPlugin
         RacingApi.LevelLoaded -= Core.levelLoaded;
         ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
+        if (requestsWindow != null)
+        {
+            requestsWindow.SavePending();
+            requestsWindow.Detach();
+            UIApi.RemoveZeepGUIDrawer(requestsWindow);
+        }
         harmony?.UnpatchSelf();
         harmony = null;
     }
@@ -142,9 +174,65 @@ public class Plugin : BaseUnityPlugin
         keyResetQueue = Bind("4. Keys", "Reset queue", KeyCode.None, "Key to clear the request queue.");
         keyPauseRequests = Bind("4. Keys", "Pause requests", KeyCode.None, "Key to pause requests, keeping them queued.");
         keyToggleShuffle = Bind("4. Keys", "Toggle shuffle", KeyCode.None, "Key to toggle playlist shuffle.");
+        keyToggleRequestsWindow = Bind("4. Keys", "Toggle requests window", KeyCode.None, "Key to show or hide the requests window.");
+
+        // 5. Requests window (drag its title bar to move it, its corner to resize it).
+        // Key names are picked so the settings list them in a sensible order.
+        requestsWindowEnabled = Bind("5. Requests window", "Enabled", true,
+            "Show a window with the requests still waiting while you host.");
+        requestsWindowHideWhenEmpty = Bind("5. Requests window", "Hide when empty", true,
+            "Hide the window while no requests are waiting.");
+        requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
+            "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
+            new AcceptableValueRange<float>(0.1f, 1f));
+        requestsWindowShowList = Bind("5. Requests window", "Show list", true,
+            "List the waiting tracks, next one first. Off shows only the title bar with the count.");
+        requestsWindowMaxTracks = Bind("5. Requests window", "Max tracks shown", 5,
+            "The most tracks the list shows; the rest are summed up as \"+N more\".",
+            new AcceptableValueRange<int>(1, 50));
+        requestsWindowHeight = Bind("5. Requests window", "Window height", 200,
+            "Height of the window with the list showing, in pixels. Resizing the window by its corner updates it.",
+            new AcceptableValueRange<int>(80, 1200));
+        requestsWindowWidth = Bind("5. Requests window", "Window width", 300,
+            "Width of the window, in pixels. Resizing the window by its corner updates it.",
+            new AcceptableValueRange<int>(120, 1600));
+
+        // 6. Window style
+        requestsWindowColorMode = Bind("6. Window style", "Color mode", WindowColorMode.Theme,
+            "Theme uses the ZeepSDK theme's colors; Custom uses the colors below.");
+        requestsWindowCopyThemeColors = Bind("6. Window style", "Copy theme colors", false,
+            "[button] Fill the custom colors with the current theme's colors and switch to Custom, as a starting point.");
+        requestsWindowCornerRadius = Bind("6. Window style", "Corner radius", 8,
+            "How rounded the window corners are, in pixels (0 = square). Limited to half the title bar's height.",
+            new AcceptableValueRange<int>(0, 20));
+        requestsWindowBackgroundColor = Bind("6. Window style", "Custom background", new Color(0.08f, 0.08f, 0.1f),
+            "Window background (Opacity sets how see-through it is).");
+        requestsWindowTextColor = Bind("6. Window style", "Custom text", Color.white,
+            "Title and track text.");
+        requestsWindowTitleBarColor = Bind("6. Window style", "Custom title bar", new Color(0.16f, 0.16f, 0.2f),
+            "Title bar background (Opacity applies too).");
+        requestsWindowNextSeparatorColor = Bind("6. Window style", "Next separator color", new Color(1f, 0.773f, 0.192f),
+            "The \"Next\" line and label, in both color modes.");
+        requestsWindowUpcomingSeparatorColor = Bind("6. Window style", "Upcoming separator color", new Color(0.4f, 0.7f, 1f),
+            "The \"Upcoming\" line and label, in both color modes.");
+        requestsWindowCopyThemeColors.SettingChanged += (_, _) => requestsWindow?.CopyThemeColors();
 
         // 9. Dev / Debug
         debugEnabled = Bind("9. Dev / Debug", "Debug Logs", false, "Extra log output for troubleshooting.");
+    }
+
+    // Groups the sections into tabs in ZeepSDK's mod settings. Section names stay as they are, so
+    // saved settings carry over. Every section has to be listed: one that isn't shows below the tabs.
+    private void SettingsTabs()
+    {
+        SettingsApi.ConfigureModSettingsTabs(this, tabs =>
+        {
+            tabs.Tab("General", "1. General", "9. Dev / Debug");
+            tabs.Tab("Requests", "2. Requests");
+            tabs.Tab("Limits", "3. Limits");
+            tabs.Tab("Keys", "4. Keys");
+            tabs.Tab("Window", "5. Requests window", "6. Window style");
+        });
     }
 
     // Config.Bind with a wrapped tooltip, carrying over the saved value of a renamed/moved setting.
@@ -264,6 +352,8 @@ public class Plugin : BaseUnityPlugin
 
         if (!Utilities.CanControlPlaylist())
             return;
+        if (KeyPressed(keyToggleRequestsWindow))
+            requestsWindowEnabled.Value = !requestsWindowEnabled.Value;
         if (KeyPressed(keyQueueNext))
             Core.nextRequestQueue();
         if (KeyPressed(keySkipNext))
