@@ -79,6 +79,7 @@ public class Plugin : BaseUnityPlugin
 
         harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
         harmony.PatchAll();
+        Patches.PlaylistSendPatch.Apply(harmony);
         
         //Register Chat Commands
         ChatCommandApi.RegisterLocalChatCommand<ResetRequestQueue>();

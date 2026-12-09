@@ -43,9 +43,12 @@ internal class SavedQueueFile
 public partial class W2PCore
 {
     private const string QueueFileName = "request-queue.json";
-    // A new lobby sends its own playlist (more than once) in its first seconds; an auto-restore
-    // waits this long so its playlist change doesn't collide with those.
-    private const float AutoRestoreDelaySeconds = 8f;
+    // A new lobby sends its own playlist (sometimes more than once) in its first seconds. An
+    // auto-restore waits until no playlist change has been sent by anyone for QuietSeconds (and at
+    // least MinWaitSeconds, so the lobby's first send has happened), but no longer than MaxWaitSeconds.
+    private const float QuietSeconds = 3.5f;
+    private const float MinWaitSeconds = 1f;
+    private const float MaxWaitSeconds = 20f;
     // Times the playlist is sent again when restored tracks are missing from it afterwards.
     private const int RestoreSendAttempts = 3;
     // Saved requests waiting to be restored, oldest first; null when there is nothing to restore.
@@ -147,7 +150,7 @@ public partial class W2PCore
         bool createdHere = createdLobbyId != null && lobbyId == createdLobbyId;
         if (createdHere && Plugin.Instance.restoreQueueEnabled.Value)
         {
-            startRestore(AutoRestoreDelaySeconds);
+            startRestore(waitForQuiet: true);
             return;
         }
         if (restoreHintLobbyId == lobbyId)
@@ -178,25 +181,32 @@ public partial class W2PCore
     }
 
     // Queued with the other requests, so it never overtakes requests that are still being added.
-    private void startRestore(float delaySeconds = 0f)
+    private void startRestore(bool waitForQuiet = false)
     {
         restoreRunning = true;
         playedDuringRestore.Clear();
         string lobbyId = ZeepkistNetwork.CurrentLobby.ID;
-        pendingWorkshopRequests.Enqueue(() => restoreSavedQueue(lobbyId, delaySeconds));
+        pendingWorkshopRequests.Enqueue(() => restoreSavedQueue(lobbyId, waitForQuiet));
         if (!processingWorkshopRequests)
             processWorkshopRequests().Forget("Process workshop requests");
     }
 
-    private async Task restoreSavedQueue(string lobbyId, float delaySeconds)
+    private async Task restoreSavedQueue(string lobbyId, bool waitForQuiet)
     {
         bool handedOff = false;
         try
         {
-            if (delaySeconds > 0f)
+            if (waitForQuiet)
             {
-                await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
-                await MainThread.Switch();
+                float started = clockNow;
+                while (true)
+                {
+                    float waited = clockNow - started;
+                    if ((waited >= MinWaitSeconds && secondsSincePlaylistSent >= QuietSeconds) || waited >= MaxWaitSeconds)
+                        break;
+                    await Task.Delay(250);
+                    await MainThread.Switch();
+                }
             }
             var saved = pendingRestore;
             if (saved == null)
@@ -333,6 +343,7 @@ public partial class W2PCore
             bool onPlaylist = false;
             bool lost = false;
             bool needSend = added > 0;
+            int accepts = hostPlaylistAccepts;
             for (int attempt = 0; attempt < RestoreSendAttempts; attempt++)
             {
                 bool sent = !needSend || await asyncUpdateServerPlaylist();
@@ -343,6 +354,14 @@ public partial class W2PCore
                 if (!sent || !Utilities.CanControlPlaylist() || ZeepkistNetwork.CurrentLobby?.ID != lobbyId)
                 {
                     lost = true;
+                    break;
+                }
+                // The host accepted the playlist menu (e.g. loaded a playlist) since: the restored
+                // requests are ordinary requests now ("Keep on playlist change" decides if their
+                // tracks stay), so don't put tracks back over the host's choice.
+                if (hostPlaylistAccepts != accepts)
+                {
+                    onPlaylist = true;
                     break;
                 }
                 var playlist = ZeepkistNetwork.CurrentLobby.Playlist;
