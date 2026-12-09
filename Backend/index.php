@@ -467,6 +467,8 @@ function parseSearch(string $text): array
  *     2. with an author: name equal and author containing the text
  *     3. name containing the text (and author equal)
  *     4. name containing the text (and author containing the text)
+ *     5. name containing every word of the text, in any order, ignoring punctuation, so
+ *        "100 follower collab" finds "100 Follower - Collab" (and author containing the text)
  *   Author only: author equal, then author containing the text.
  * - The same level uploaded in several workshop items (a single and a pack) counts once.
  * - "<name> by <author>" that matches nothing is tried once more as a plain name, for track
@@ -484,30 +486,58 @@ function searchLevels(string $text): SearchResult
     return $result;
 }
 
+/**
+ * The words of a search, for matching them in any order: split on spaces and punctuation,
+ * words of one character dropped, at most 8. Empty when there are fewer than two words (the
+ * "containing the text" step already covers one).
+ */
+function searchWords(string $text): array
+{
+    $words = preg_split('/[\s\p{P}\p{S}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+    if (! is_array($words)) {
+        return [];
+    }
+    $long = function_exists('mb_strlen')
+        ? function (string $w): bool { return mb_strlen($w) > 1; }
+        : function (string $w): bool { return strlen($w) > 1; };
+    $words = array_slice(array_values(array_unique(array_filter($words, $long))), 0, 8);
+    return count($words) > 1 ? $words : [];
+}
+
 function searchSteps(?string $name, ?string $author): SearchResult
 {
-    $steps = [];
-    if ($name === null) {
-        $steps[] = [null, ['equalToInsensitive' => $author]];
-        $steps[] = [null, ['includesInsensitive' => $author]];
-    } elseif ($author === null) {
-        $steps[] = [['equalToInsensitive' => $name], null];
-        $steps[] = [['includesInsensitive' => $name], null];
-    } else {
-        $steps[] = [['equalToInsensitive' => $name], ['equalToInsensitive' => $author]];
-        $steps[] = [['equalToInsensitive' => $name], ['includesInsensitive' => $author]];
-        $steps[] = [['includesInsensitive' => $name], ['equalToInsensitive' => $author]];
-        $steps[] = [['includesInsensitive' => $name], ['includesInsensitive' => $author]];
+    // Each step is a list of conditions on the level item, all of which must hold.
+    $nameIs    = $name !== null ? [['name' => ['equalToInsensitive' => $name]]] : [];
+    $nameHas   = $name !== null ? [['name' => ['includesInsensitive' => $name]]] : [];
+    $authorIs  = $author !== null ? [['fileAuthor' => ['equalToInsensitive' => $author]]] : [];
+    $authorHas = $author !== null ? [['fileAuthor' => ['includesInsensitive' => $author]]] : [];
+    $nameWords = [];
+    foreach ($name !== null ? searchWords($name) : [] as $word) {
+        $nameWords[] = ['name' => ['includesInsensitive' => $word]];
     }
 
-    foreach ($steps as [$nameFilter, $authorFilter]) {
-        $filter = ['deleted' => ['equalTo' => false]];
-        if ($nameFilter !== null) {
-            $filter['name'] = $nameFilter;
+    $steps = [];
+    if ($name === null) {
+        $steps[] = $authorIs;
+        $steps[] = $authorHas;
+    } elseif ($author === null) {
+        $steps[] = $nameIs;
+        $steps[] = $nameHas;
+        if ($nameWords) {
+            $steps[] = $nameWords;
         }
-        if ($authorFilter !== null) {
-            $filter['fileAuthor'] = $authorFilter;
+    } else {
+        $steps[] = array_merge($nameIs, $authorIs);
+        $steps[] = array_merge($nameIs, $authorHas);
+        $steps[] = array_merge($nameHas, $authorIs);
+        $steps[] = array_merge($nameHas, $authorHas);
+        if ($nameWords) {
+            $steps[] = array_merge($nameWords, $authorHas);
         }
+    }
+
+    foreach ($steps as $conditions) {
+        $filter = ['deleted' => ['equalTo' => false], 'and' => $conditions];
         $data = graphqlRequest('Workshop2Playlist_Search', QUERY_SEARCH, [
             'filter' => $filter,
             'first'  => SEARCH_PAGE,
