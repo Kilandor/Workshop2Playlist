@@ -24,8 +24,8 @@ internal static class SelfTest
     private const string ApiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
     private const string TestUser = "w2p_selftest";
     private const int PackCap = 3;
-    // Stay clear of the server's 3s "too fast" playlist-change gap between steps.
-    private const int StepGapMs = 3500;
+    // Stay clear of the server's 3s "too fast" playlist-change gap (W2P keeps 3.5s) between steps.
+    private const int StepGapMs = 4000;
     // Longer than the pre-download's own 2 minute timeout plus the backend lookup.
     private const int RequestTimeoutSeconds = 180;
 
@@ -69,6 +69,15 @@ internal static class SelfTest
                 Log($"{core.debugRequests.Count} request(s) are waiting; play or reset them first, then run again.",
                     Utilities.LogLevel.Error);
                 Utilities.SendLocalChatMessage("Self-test: requests are waiting; play or reset them first.");
+                failed++;
+                return;
+            }
+            // The test's resets would also throw away requests saved from last session.
+            if (core.debugHasSavedRequests)
+            {
+                Log("Requests saved from last session haven't been restored; use /w2p restore (or /w2p reset), then run again.",
+                    Utilities.LogLevel.Error);
+                Utilities.SendLocalChatMessage("Self-test: restore or reset the saved requests first.");
                 failed++;
                 return;
             }
@@ -208,6 +217,11 @@ internal static class SelfTest
                     core.debugRequests.Count == afterFirst && freshPackTracks.All(uid => Playlist.All(l => l.UID != uid)),
                     $"queue={core.debugRequests.Count}");
             }
+            await Gap();
+
+            // Restore after a restart: the waiting requests are saved, the game "restarts", the
+            // first one's track is taken off the playlist, and /w2p restore brings them all back.
+            await RestoreScenario();
             await OnMain(core.resetRequestQueue);
             await Gap();
         }
@@ -250,6 +264,62 @@ internal static class SelfTest
     }
 
     private static List<OnlineZeeplevel> Playlist => ZeepkistNetwork.CurrentLobby.Playlist;
+
+    private static async Task RestoreScenario()
+    {
+        var core = Plugin.Core;
+        await MainThread.Switch();
+        EnsureLobby();
+        if (core.debugRequests.Count == 0)
+        {
+            Skip("restore: requests come back", "no requests waiting to save");
+            return;
+        }
+        var before = core.debugRequests.Select(r => r.uid).ToList();
+        string removedUid = before[0];
+        core.debugSimulateRestart();
+        Check("restore: restart leaves the queue empty and the requests saved",
+            core.debugRequests.Count == 0 && core.debugHasSavedRequests, $"queue={core.debugRequests.Count}");
+
+        // Take the first request's track off the playlist, as a playlist change between sessions would.
+        var lobby = ZeepkistNetwork.CurrentLobby;
+        int index = lobby.Playlist.FindIndex(l => l.UID == removedUid);
+        if (index >= 0)
+        {
+            lobby.Playlist.RemoveAt(index);
+            int count = lobby.Playlist.Count;
+            if (index < lobby.CurrentPlaylistIndex)
+                lobby.CurrentPlaylistIndex--;
+            if (index < lobby.NextPlaylistIndex)
+                lobby.NextPlaylistIndex--;
+            if (lobby.CurrentPlaylistIndex >= count)
+                lobby.CurrentPlaylistIndex = 0;
+            if (lobby.NextPlaylistIndex >= count)
+                lobby.NextPlaylistIndex = 0;
+            await W2PCore.asyncUpdateServerPlaylist();
+            await MainThread.Switch();
+            EnsureLobby();
+        }
+        Check("restore: track removed from the playlist", Playlist.All(l => l.UID != removedUid));
+
+        core.restoreSavedQueueNow();
+        var deadline = DateTime.UtcNow.AddSeconds(RequestTimeoutSeconds);
+        do
+        {
+            await Task.Delay(250);
+            await MainThread.Switch();
+        } while ((core.debugRestoreRunning || core.debugBusy) && DateTime.UtcNow < deadline);
+        if (core.debugRestoreRunning || core.debugBusy)
+            throw new AbortTest($"restore still running after {RequestTimeoutSeconds}s");
+        EnsureLobby();
+
+        var after = core.debugRequests.Select(r => r.uid).ToList();
+        Check("restore: requests back in the same order", after.SequenceEqual(before),
+            $"before={before.Count}, after={after.Count}");
+        Check("restore: removed track added to the playlist again", Playlist.Any(l => l.UID == removedUid));
+        Check("restore: nothing left to restore", !core.debugHasSavedRequests);
+        await Gap();
+    }
 
     private static string NextUid()
     {
