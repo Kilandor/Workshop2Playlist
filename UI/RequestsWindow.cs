@@ -27,6 +27,7 @@ internal class RequestsWindow : IZeepGUIDrawer
     private const string Title = "Track Requests";
     // U+23F8 (pause symbol); Imui's font (NotoSansMono-Merged) has the glyph.
     private const string PausedIcon = "\u23F8";
+    private static readonly Color32 PausedIconColor = new Color32(235, 45, 45, 255);
     private const string PositionFile = "requests-window";
     // Wait for the window to sit still this long before saving a move or taking a resize.
     private const float SettleSeconds = 0.75f;
@@ -116,14 +117,25 @@ internal class RequestsWindow : IZeepGUIDrawer
             // Without the list only the title bar shows, so there is nothing to resize.
             var flags = ImWindowFlag.NoCloseButton | (showList ? ImWindowFlag.None : ImWindowFlag.NoResizing);
             gui.BeginWindow(WindowId, InitialRect(gui, showList), flags);
+            ImRect windowRect = default;
+            int windowOrder = -1;
+            string pausedPrefix = null;
             try
             {
                 if (gui.WindowManager.TryGetDrawingWindowId(out uint id))
                 {
                     ref ImWindowState state = ref gui.WindowManager.GetWindowState(id);
-                    state.Title = Plugin.Core.requestsPaused
-                        ? $"{Title} - {requests.Count} {PausedIcon}"
-                        : $"{Title} - {requests.Count}";
+                    windowRect = state.Rect;
+                    windowOrder = state.Order;
+                    if (Plugin.Core.requestsPaused)
+                    {
+                        // The title bar draws in one color, so it gets blank space where the pause
+                        // icon goes and the icon is drawn over it in red (below).
+                        pausedPrefix = $"{Title} - {requests.Count} ";
+                        state.Title = pausedPrefix + IconSpace(gui);
+                    }
+                    else
+                        state.Title = $"{Title} - {requests.Count}";
                     UpdateSize(gui, ref state, showList);
                     if (showList)
                         DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor,
@@ -139,12 +151,55 @@ internal class RequestsWindow : IZeepGUIDrawer
                 failedOnce = true;
             }
             gui.EndWindow();
+            if (pausedPrefix != null && windowOrder >= 0)
+                DrawPausedIcon(gui, windowRect, windowOrder, pausedPrefix);
         }
         finally
         {
             gui.PopStyle<float>();
             gui.PopStyle<ImStyleWindowTitleBar>();
             gui.PopStyle<ImStyleBox>();
+        }
+    }
+
+    private static ImTextSettings TitleTextSettings(ImGui gui) =>
+        new ImTextSettings(gui.Style.Layout.TextSize, gui.Style.Window.TitleBar.Alignment, false,
+            gui.Style.Window.TitleBar.Overflow);
+
+    // Spaces about as wide as the pause icon.
+    private static string IconSpace(ImGui gui)
+    {
+        var settings = TitleTextSettings(gui);
+        float icon = gui.MeasureTextSize(PausedIcon, in settings).x;
+        float space = gui.MeasureTextSize(" ", in settings).x;
+        int count = space > 0f ? Mathf.Max(1, Mathf.CeilToInt(icon / space)) : 1;
+        return new string(' ', count);
+    }
+
+    // Draws the red pause icon where the title left room for it, laid out the way Imui lays out
+    // the title text (ImWindow.DrawTitleBar), just above the title bar.
+    private static void DrawPausedIcon(ImGui gui, ImRect window, int order, string prefix)
+    {
+        var settings = TitleTextSettings(gui);
+        ImRect titleBar = ImWindow.GetTitleBarRect(gui, window);
+        ImRect textRect = titleBar.TakeLeft(titleBar.W - (gui.GetRowHeight() - gui.Style.Layout.InnerSpacing))
+            .WithPadding(gui.Style.Layout.InnerSpacing);
+        float titleWidth = gui.MeasureTextSize(prefix + IconSpace(gui), in settings).x;
+        // Too narrow: Imui cuts the title short, so there's no room for the icon.
+        if (titleWidth > textRect.W)
+            return;
+        float x = textRect.X + (textRect.W - titleWidth) * settings.Align.X + gui.MeasureTextSize(prefix, in settings).x;
+        float iconWidth = gui.MeasureTextSize(PausedIcon, in settings).x;
+        var iconRect = new ImRect(x, textRect.Y, iconWidth + 1f, textRect.H);
+        var iconSettings = new ImTextSettings(settings.Size, new ImAlignment(0f, settings.Align.Y), false, ImTextOverflow.Overflow);
+        gui.Canvas.PushOrder((order + 1) * 128 + 65);
+        try
+        {
+            gui.Canvas.Text(PausedIcon, PausedIconColor, in iconRect, in iconSettings);
+        }
+        finally
+        {
+            gui.Canvas.PopOrder();
         }
     }
 
