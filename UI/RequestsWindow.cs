@@ -16,6 +16,14 @@ public enum WindowColorMode
     Custom
 }
 
+public enum RequestListStyle
+{
+    // "Next" and "Upcoming" separators, track names only.
+    Sections,
+    // 1. 2. 3. ...
+    Numbered
+}
+
 /// <summary>
 /// The in-game requests window: the waiting count in its title and the waiting tracks, in play order.
 /// Drawn by ZeepSDK's Imui loop, which runs in Unity's Update, so everything here is on the main thread.
@@ -124,7 +132,8 @@ internal class RequestsWindow : IZeepGUIDrawer
                         : $"{Title} - {requests.Count}";
                     UpdateSize(gui, ref state, showList);
                     if (showList)
-                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor);
+                        DrawList(gui, ImWindow.GetContentRect(gui, in state), requests, textColor, customColors,
+                            plugin.requestsWindowListStyle.Value);
                 }
             }
             catch (Exception e)
@@ -216,21 +225,71 @@ internal class RequestsWindow : IZeepGUIDrawer
         state.Rect.Y = top - height;
     }
 
-    // One line per track, as many as fit; the rest are summed up on the last line. The text is
-    // drawn straight into the content area, outside the layout, so the window never scrolls.
-    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color)
+    // One line per row, as many as fit; if they don't all fit, the last line sums up the tracks
+    // left out. Everything is drawn straight into the content area, outside the layout, so the
+    // window never scrolls.
+    private static void DrawList(ImGui gui, ImRect content, IReadOnlyList<RequestQueue> requests, Color32 color,
+        bool customColors, RequestListStyle style)
     {
         if (requests.Count == 0)
             return;
         float rowHeight = gui.GetTextLineHeight() + 2f;
-        int rows = Mathf.FloorToInt(content.H / rowHeight);
-        if (rows <= 0)
+        int fit = Mathf.FloorToInt(content.H / rowHeight);
+        if (fit <= 0)
             return;
-        int shown = requests.Count <= rows ? requests.Count : rows - 1;
-        for (int i = 0; i < shown; i++)
-            gui.Text($"{i + 1}. {requests[i].name}", color, Row(content, i, rowHeight), false, ImTextOverflow.Ellipsis);
-        if (shown < requests.Count)
-            gui.Text($"+{requests.Count - shown} more", color, Row(content, shown, rowHeight), false, ImTextOverflow.Ellipsis);
+
+        // Rows: a separator label (isLabel) or a track; index is the track's place in the queue.
+        var rows = new List<(string text, bool isLabel, int index)>(requests.Count + 2);
+        if (style == RequestListStyle.Numbered)
+        {
+            for (int i = 0; i < requests.Count; i++)
+                rows.Add(($"{i + 1}. {requests[i].name}", false, i));
+        }
+        else
+        {
+            rows.Add(("Next", true, -1));
+            rows.Add((requests[0].name, false, 0));
+            if (requests.Count > 1)
+                rows.Add(("Upcoming", true, -1));
+            for (int i = 1; i < requests.Count; i++)
+                rows.Add((requests[i].name, false, i));
+        }
+
+        int shownRows = rows.Count <= fit ? rows.Count : fit - 1;
+        // Don't end on a separator with nothing under it.
+        if (shownRows < rows.Count && shownRows > 0 && rows[shownRows - 1].isLabel)
+            shownRows--;
+        int shownTracks = 0;
+
+        var separator = gui.Style.Separator;
+        if (customColors)
+        {
+            separator.TextColor = color;
+            separator.Color = new Color32(color.r, color.g, color.b, 160);
+        }
+        gui.PushStyle(ref gui.Style.Separator, separator);
+        try
+        {
+            for (int row = 0; row < shownRows; row++)
+            {
+                var (text, isLabel, _) = rows[row];
+                ImRect rect = Row(content, row, rowHeight);
+                if (isLabel)
+                {
+                    ImSeparator.Separator(gui, text, rect);
+                    continue;
+                }
+                gui.Text(text, color, rect, false, ImTextOverflow.Ellipsis);
+                shownTracks++;
+            }
+        }
+        finally
+        {
+            gui.PopStyle<ImStyleSeparator>();
+        }
+
+        if (shownTracks < requests.Count)
+            gui.Text($"+{requests.Count - shownTracks} more", color, Row(content, shownRows, rowHeight), false, ImTextOverflow.Ellipsis);
     }
 
     private static ImRect Row(ImRect content, int index, float rowHeight)

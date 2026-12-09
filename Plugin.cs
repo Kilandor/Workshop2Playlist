@@ -42,6 +42,7 @@ public class Plugin : BaseUnityPlugin
 
     public ConfigEntry<bool> requestsWindowEnabled;
     public ConfigEntry<bool> requestsWindowShowList;
+    public ConfigEntry<RequestListStyle> requestsWindowListStyle;
     public ConfigEntry<bool> requestsWindowHideWhenEmpty;
     public ConfigEntry<float> requestsWindowOpacity;
     public ConfigEntry<int> requestsWindowWidth;
@@ -175,6 +176,8 @@ public class Plugin : BaseUnityPlugin
             "Show a window with the requests still waiting while you host.");
         requestsWindowHideWhenEmpty = Bind("5. Requests window", "Hide when empty", true,
             "Hide the window while no requests are waiting.");
+        requestsWindowListStyle = Bind("5. Requests window", "List style", RequestListStyle.Sections,
+            "Sections: the next track under a \"Next\" line and the rest under \"Upcoming\". Numbered: 1. 2. 3.");
         requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
             "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
             new AcceptableValueRange<float>(0.1f, 1f));
