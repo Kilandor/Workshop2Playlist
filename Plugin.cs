@@ -69,6 +69,7 @@ public class Plugin : BaseUnityPlugin
         Core.loadSavedQueue();
         RacingApi.LevelLoaded += Core.levelLoaded;
         ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom += Core.onCreatedLobby;
+        ZeepSDK.Multiplayer.MultiplayerApi.DisconnectedFromGame += Core.onLeftLobby;
         ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
         //Register Events
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction += OnStreamerbotUDPEvent;
@@ -83,6 +84,7 @@ public class Plugin : BaseUnityPlugin
     {
         RacingApi.LevelLoaded -= Core.levelLoaded;
         ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom -= Core.onCreatedLobby;
+        ZeepSDK.Multiplayer.MultiplayerApi.DisconnectedFromGame -= Core.onLeftLobby;
         ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
         ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
         harmony?.UnpatchSelf();
