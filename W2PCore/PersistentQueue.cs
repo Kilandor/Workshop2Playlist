@@ -140,8 +140,10 @@ public partial class W2PCore
     {
         if (restoreRunning && LevelApi.CurrentLevel != null)
             playedDuringRestore.Add(LevelApi.CurrentLevel.UID);
-        // A saved track that plays (requested again and played, or picked by hand) is done.
-        if (!restoreRunning && LevelApi.CurrentLevel != null && Utilities.CanControlPlaylist())
+        // A saved track that plays (requested again and played, picked by hand, or restored and
+        // played while the restore is still checking) is done, so it can't be saved again on
+        // leaving the lobby and come back with the next restore.
+        if (LevelApi.CurrentLevel != null && Utilities.CanControlPlaylist())
             retireSavedRequest(LevelApi.CurrentLevel.UID);
         if (pendingRestore == null || pendingRestore.Count == 0 || restoreRunning || !Utilities.CanControlPlaylist()
             || ZeepkistNetwork.CurrentLobby?.Playlist == null)
@@ -342,7 +344,9 @@ public partial class W2PCore
             // tracks are added and sent again a few times before giving up.
             bool onPlaylist = false;
             bool lost = false;
-            bool needSend = added > 0;
+            // Always send at least once: a track can already be on the local playlist without the
+            // server having it (left there by an earlier restore that gave up).
+            bool needSend = restored.Count > 0;
             int accepts = hostPlaylistAccepts;
             for (int attempt = 0; attempt < RestoreSendAttempts; attempt++)
             {
