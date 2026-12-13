@@ -39,9 +39,10 @@ Alt-Stream redeems work through the [Alt-Stream Streamer.bot integration](https:
 1. Install the Alt-Stream integration by following its own instructions, then do the **Streamer.bot Setup** above (you can skip the Twitch reward steps if you only stream on Alt-Stream).
 2. On Alt-Stream, create the track request reward and turn its user input on.
 3. Run **\*\* W2P Setup** again, choose **Platforms** and turn **Alt-Stream** on. This also turns on the same chat commands as on Twitch (**!ttr**, **!w2pnext** and the rest, with the same permissions) for Alt-Stream chat. Turn **Twitch** off there if you don't use it.
-4. Choose **Add a reward**, then **Alt-Stream**, and type the reward's name exactly as it's named on Alt-Stream. Then answer its limits.
+4. Choose **Add a reward**, then **Alt-Stream**, pick your reward from the list, and answer its limits. If the list can't be read, setup asks for the reward's name instead.
+5. Optional: to have the reward turned off on Alt-Stream while requests are off, save your Alt-Stream login with the integration's **Set Credentials Altstream** action.
 
-Streamer.bot can't turn Alt-Stream rewards on or off, so while requests are off (**!ttr**), Alt-Stream redeems are refunded with a chat message instead. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
+Alt-Stream can't pause rewards, so they're disabled while requests are off (**!ttr**) and enabled again when they're on. Without the saved login the reward stays up, and redeems while requests are off are refunded with a chat message instead. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
 
 ## Stream Deck Setup
 1. Use the [Elgato Marketplace](https://marketplace.elgato.com/product/streamerbot-5c942a07-4bf6-4207-a2f2-f8599c398f2a) to install the Streamer.bot plugin.
