@@ -1103,12 +1103,7 @@ public partial class W2PCore
         argsObj["status"] = added;
         if (reason != null)
             argsObj["reason"] = reason;
-        ZtreamerBot.UDPBroadcast.Send(new JObject
-        {
-            ["request"] = "DoAction",
-            ["action"] = new JObject { ["name"] = "W2PHandleRedmptionStatus" },
-            ["args"] = argsObj
-        });
+        ToolLink.RunAction("W2PHandleRedmptionStatus", argsObj);
     }
 
     /// <summary>
@@ -1121,12 +1116,7 @@ public partial class W2PCore
             return;
         var argsObj = statusArgs(request, null);
         argsObj["ack"] = true;
-        ZtreamerBot.UDPBroadcast.Send(new JObject
-        {
-            ["request"] = "DoAction",
-            ["action"] = new JObject { ["name"] = "W2PHandleRedmptionStatus" },
-            ["args"] = argsObj
-        });
+        ToolLink.RunAction("W2PHandleRedmptionStatus", argsObj);
     }
 
     /// <summary>
@@ -1159,13 +1149,7 @@ public partial class W2PCore
         // Every change to the queue ends up here, so this is where it's saved.
         saveQueue();
 
-        var queueCountPayload = new JObject
-        {
-            ["request"] = "DoAction",
-            ["action"] = new JObject { ["name"] = "UpdateTrackQueueCount" },
-            ["args"] = argsObj
-        };
-        ZtreamerBot.UDPBroadcast.Send(queueCountPayload);
+        ToolLink.RunAction("UpdateTrackQueueCount", argsObj);
     }
     
     public void resetRequestQueue()

@@ -3,7 +3,7 @@
     "name": "Workshop2Playlist",
     "author": "Kilandor",
     "version": "1.6.0",
-    "description": "Workshop2Playlist track requests from Twitch and Alt-Stream. Requires the Workshop2Playlist mod 1.5.0 or newer. Alt-Stream needs the Alt-Stream Streamer.bot integration; turn it on in setup.",
+    "description": "Workshop2Playlist track requests from Twitch and Alt-Stream. Requires the Workshop2Playlist mod 1.6.0 or newer, and ZtreamerBot's own Streamer.bot import (github.com/Kilandor/ZtreamerBot), which adds the connection to the game. Alt-Stream needs the Alt-Stream Streamer.bot integration; turn it on in setup.",
     "autoRunAction": "756f037e-b83e-4b14-95bd-8064e89faec2",
     "minimumVersion": null
   },
@@ -322,6 +322,53 @@
             "saveResultToVariable": false,
             "saveToVariable": null,
             "id": "fdb3ae48-e529-4cae-a3e3-a745c6f39d89",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "e86f9364-94af-4737-8cf0-f1ba5f56fa58",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": false,
+        "excludeFromPending": false,
+        "name": "W2P Game Connected",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "clientId": "7bad39c6-6e15-4324-8ce8-ec1ff5ef0f92",
+            "id": "e857a8ed-55f2-4e3e-830d-089042a2cb90",
+            "type": 803,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "value": "Runs when the ZtreamerBot WebSocket client connects to Zeepkist.",
+            "color": "#0080FF",
+            "id": "c987e2f7-fcf5-4ef7-bd50-a09a1894ef56",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnGameConnected",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "985c76f5-09f0-4c43-ae34-d6370c2fde4c",
             "weight": 0.0,
             "type": 99998,
             "parentId": null,

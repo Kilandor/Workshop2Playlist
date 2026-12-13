@@ -6,8 +6,7 @@ namespace Workshop2Playlist;
 
 /// <summary>
 /// Runs work on Unity's main thread. Unity and game APIs (UI, playlist, messenger)
-/// are not thread-safe, but StreamerBot events arrive on ZtreamerBot's listener
-/// thread and async continuations can resume on thread-pool threads.
+/// are not thread-safe, but async continuations can resume on thread-pool threads.
 /// </summary>
 public static class MainThread
 {

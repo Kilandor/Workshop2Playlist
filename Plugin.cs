@@ -20,7 +20,7 @@ namespace Workshop2Playlist;
 
 [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
 [BepInDependency("ZeepSDK", "2.7.6")] // settings tabs need 2.7.6
-[BepInDependency("ZtreamerBot")]
+[BepInDependency("ZtreamerBot", "3.0.0")] // message channels need 3.0.0
 public class Plugin : BaseUnityPlugin
 {
     private Harmony harmony;
@@ -104,7 +104,7 @@ public class Plugin : BaseUnityPlugin
         ZeepSDK.Multiplayer.MultiplayerApi.DisconnectedFromGame += Core.onLeftLobby;
         ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
         //Register Events
-        ZtreamerBot.Plugin.Instance.StreamerBotUDPAction += OnStreamerbotUDPEvent;
+        ToolLink.Open(HandleStreamerbotMessage);
         
         //Register Zua Functions
         ScriptingApi.RegisterFunction<ZuaFunctions.AddWorkshopItem>();
@@ -121,7 +121,7 @@ public class Plugin : BaseUnityPlugin
         ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom -= Core.onCreatedLobby;
         ZeepSDK.Multiplayer.MultiplayerApi.DisconnectedFromGame -= Core.onLeftLobby;
         ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
-        ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
+        ToolLink.Close();
         if (requestsWindow != null)
         {
             requestsWindow.SavePending();
@@ -311,64 +311,51 @@ public class Plugin : BaseUnityPlugin
         return entry;
     }
     
-    // Raised on ZtreamerBot's UDP listener thread; hand off to the main thread.
-    public static void OnStreamerbotUDPEvent(string json)
-    {
-        MainThread.Run(() => HandleStreamerbotMessage(json));
-    }
-
-    private static void HandleStreamerbotMessage(string json)
+    // A message of our type from Streamer.bot (or another tool), on the main thread.
+    private static void HandleStreamerbotMessage(JObject message)
     {
         if (!Utilities.CanControlPlaylist())
         {
-            refuseIfRequest(json);
+            refuseIfRequest(message);
             return;
         }
     
-        Utilities.Log($"Received StreamerBot message: {json}", Utilities.LogLevel.Debug);
+        Utilities.Log($"Received StreamerBot message: {message}", Utilities.LogLevel.Debug);
         try
         {
-            var parsed = JObject.Parse(json);
-            Utilities.Log($"Payload: {parsed}", Utilities.LogLevel.Debug);
+            string payloadAction = message["action"]?.ToString();
+            string payloadValue  = message["value"]?.ToString();
 
-            string payloadType   = parsed["type"]?.ToString();
-            string payloadAction = parsed["action"]?.ToString();
-            string payloadValue  = parsed["value"]?.ToString();
-
-            if (payloadType == "workshop2playlist")
+            switch (payloadAction)
             {
-                Utilities.Log($"Type: {payloadType} | Action: {payloadAction}", Utilities.LogLevel.Debug);
-                switch (payloadAction)
+                // v2: value is whatever the viewer typed; the link is found here, not in Streamer.bot.
+                case "addRequest":
+                // v1: value is an already cleaned workshop URL.
+                case "addWorkshopItem":
                 {
-                    // v2: value is whatever the viewer typed; the link is found here, not in Streamer.bot.
-                    case "addRequest":
-                    // v1: value is an already cleaned workshop URL.
-                    case "addWorkshopItem":
-                    {
-                        var request = RequestInfo.FromStreamerbot(parsed);
-                        W2PCore.acknowledge(request);
-                        Core.queueWorkshopItem(payloadValue, request);
-                        break;
-                    }
-                    case "queueNext":
-                        Core.nextRequestQueue();
-                        break;
-                    case "queueSkipNext":
-                        Core.skipNextRequestQueue().Forget("Skip next request");
-                        break;
-                    case "queueReset":
-                        Core.resetRequestQueue();
-                        break;
-                    case "pauseRequests":
-                        Core.pauseRequests();
-                        break;
-                    case "toggleShuffle":
-                        Core.toggleShuffle().Forget("Toggle shuffle");
-                        break;
-                    default:
-                        Utilities.Log($"Unknown or missing action '{payloadAction}' in StreamerBot message.", Utilities.LogLevel.Warning);
-                        break;
+                    var request = RequestInfo.FromStreamerbot(message);
+                    W2PCore.acknowledge(request);
+                    Core.queueWorkshopItem(payloadValue, request);
+                    break;
                 }
+                case "queueNext":
+                    Core.nextRequestQueue();
+                    break;
+                case "queueSkipNext":
+                    Core.skipNextRequestQueue().Forget("Skip next request");
+                    break;
+                case "queueReset":
+                    Core.resetRequestQueue();
+                    break;
+                case "pauseRequests":
+                    Core.pauseRequests();
+                    break;
+                case "toggleShuffle":
+                    Core.toggleShuffle().Forget("Toggle shuffle");
+                    break;
+                default:
+                    Utilities.Log($"Unknown or missing action '{payloadAction}' in StreamerBot message.", Utilities.LogLevel.Warning);
+                    break;
             }
         }
         catch (Exception ex)
@@ -380,14 +367,13 @@ public class Plugin : BaseUnityPlugin
     
     // A request that can't be taken still gets an answer, so Streamer.bot can refund it.
     // Controls (next, skip, ...) are just ignored.
-    private static void refuseIfRequest(string json)
+    private static void refuseIfRequest(JObject message)
     {
         try
         {
-            var parsed = JObject.Parse(json);
-            string action = parsed["action"]?.ToString();
-            if (parsed["type"]?.ToString() == "workshop2playlist" && (action == "addRequest" || action == "addWorkshopItem"))
-                W2PCore.refuseUnavailable(RequestInfo.FromStreamerbot(parsed));
+            string action = message["action"]?.ToString();
+            if (action == "addRequest" || action == "addWorkshopItem")
+                W2PCore.refuseUnavailable(RequestInfo.FromStreamerbot(message));
         }
         catch (Exception ex)
         {

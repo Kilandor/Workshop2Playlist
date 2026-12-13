@@ -16,6 +16,10 @@
 // runs each C# action isolated from the others, so nothing else of the integration (its library,
 // its connection) can be reached from here. Setup turns each platform's actions on or off.
 //
+// The game: messages go both ways through ZtreamerBot's WebSocket server in Zeepkist. ZtreamerBot's
+// own Streamer.bot import adds the "ZtreamerBot" WebSocket client and the Dispatcher action that
+// runs the mod's requests here. PROTOCOL.md in the repository lists the messages.
+//
 // Settings live in one persisted global, `w2p_config` (JSON), so re-importing an update never
 // loses them. Run the "** W2P Setup" action's test trigger to change them.
 //
@@ -25,7 +29,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -38,6 +41,9 @@ public class CPHInline
     private const string SetupAction = "** W2P Setup";
     private const string TriggerCategory = "Workshop2Playlist";
     private const int ProtocolVersion = 2;
+    // ZtreamerBot's Streamer.bot import, and where its WebSocket client is in Streamer.bot's list.
+    private const string DispatcherAction = "ZtreamerBot - DoAction Dispatcher";
+    private const string GameClientVar = "w2p_game_client";
 
     // Platforms. Each one's actions are turned on or off with it by setup (see ApplyPlatforms).
     // Optional actions (off in the import, for the streamer to turn on) are only turned off with
@@ -519,6 +525,7 @@ public class CPHInline
     // Run by the mod (as the W2PHandleRedmptionStatus action) when a request was added or refused.
     public bool OnModStatus()
     {
+        RememberGameClient();
         string user = Arg("user");
         string rewardId = Arg("rewardId");
         string redemptionId = Arg("redemptionId");
@@ -616,6 +623,7 @@ public class CPHInline
     // Run by the mod (as the UpdateTrackQueueCount action) whenever the request queue changes.
     public bool OnQueueCount()
     {
+        RememberGameClient();
         ShowQueueCount(ArgInt("queueCount", 0));
         return true;
     }
@@ -651,16 +659,75 @@ public class CPHInline
         return true;
     }
 
+    // A redeem that can't be sent is refunded by the no-reply fallback, like one the game never answers.
     private void SendToMod(JObject payload)
     {
-        int port = (int?)LoadConfig()["modPort"] ?? 12333;
-        byte[] data = Encoding.UTF8.GetBytes(payload.ToString(Formatting.None));
-        using (var udp = new UdpClient())
+        string json = payload.ToString(Formatting.None);
+        int client = GameClient();
+        if (client < 0 || !GameConnected(client))
         {
-            udp.EnableBroadcast = true;
-            udp.Send(data, data.Length, new IPEndPoint(IPAddress.Broadcast, port));
+            CPH.LogWarn("[W2P] Not sent, the game isn't connected (" + GameConnectionProblem() + "): " + json);
+            return;
         }
-        CPH.LogDebug("[W2P] Sent to mod: " + payload.ToString(Formatting.None));
+        CPH.WebsocketSend(json, client);
+        CPH.LogDebug("[W2P] Sent to mod: " + json);
+    }
+
+    // ---------------------------------------------------------------- connection to the game
+    //
+    // Streamer.bot sends by a WebSocket client's position in its list, and has no way to look a
+    // client up by name. Its WebSocket client events say the position (wsIdx), so it's taken from
+    // those and kept, also across restarts.
+
+    // The ZtreamerBot client connected (its "Websocket Client Open" trigger).
+    public bool OnGameConnected()
+    {
+        RememberGameClient();
+        return true;
+    }
+
+    // Also called for what the mod sends: the Dispatcher passes its trigger's arguments on.
+    private void RememberGameClient()
+    {
+        int client = ArgInt("wsIdx", -1);
+        if (client < 0 || client == GameClient())
+            return;
+        CPH.SetGlobalVar(GameClientVar, client.ToString(CultureInfo.InvariantCulture), true);
+        CPH.LogInfo("[W2P] The game is on WebSocket client " + client + ".");
+    }
+
+    // -1 if the game has never connected.
+    private int GameClient()
+    {
+        int client;
+        return int.TryParse(CPH.GetGlobalVar<string>(GameClientVar, true), out client) ? client : -1;
+    }
+
+    private bool GameConnected(int client)
+    {
+        try
+        {
+            return client >= 0 && CPH.WebsocketIsConnected(client);
+        }
+        catch (Exception e)
+        {
+            // E.g. the client was deleted.
+            CPH.LogWarn("[W2P] Checking WebSocket client " + client + " failed: " + e.Message);
+            return false;
+        }
+    }
+
+    // What's wrong with the connection to the game, for setup and the log; null if it's fine.
+    private string GameConnectionProblem()
+    {
+        if (!CPH.ActionExists(DispatcherAction))
+            return "ZtreamerBot's Streamer.bot import is missing: import it from github.com/Kilandor/ZtreamerBot";
+        int client = GameClient();
+        if (GameConnected(client))
+            return null;
+        return client < 0
+            ? "not connected yet: start Zeepkist, or if it's running, disconnect and connect ZtreamerBot in Servers/Clients > WebSocket Clients"
+            : "not connected: start Zeepkist, or if it's running, connect ZtreamerBot in Servers/Clients > WebSocket Clients";
     }
 
     // ---------------------------------------------------------------- rewards on / off
@@ -968,6 +1035,7 @@ public class CPHInline
                 var lines = new StringBuilder();
                 if (!string.IsNullOrEmpty(notice))
                     lines.Append(notice).Append("\n\n");
+                lines.Append("Zeepkist: ").Append(GameConnectionProblem() ?? "connected").Append("\n\n");
                 lines.Append("Track request rewards:\n");
                 var rewards = (JObject)config["rewards"];
                 if (!rewards.HasValues)
@@ -1427,8 +1495,7 @@ public class CPHInline
     //   "platforms": { "twitch": true, "altstream": false },
     //   "requestsOn": false,
     //   "messages": { "<message key>": "custom text" },
-    //   "streamDeckButton": "<button id>",
-    //   "modPort": 12333
+    //   "streamDeckButton": "<button id>"
     // }
     private JObject LoadConfig()
     {
@@ -1458,7 +1525,7 @@ public class CPHInline
         if (config["platforms"][Altstream] == null) config["platforms"][Altstream] = false;
         if (config["requestsOn"] == null) config["requestsOn"] = false;
         if (config["streamDeckButton"] == null) config["streamDeckButton"] = "3EVAPAWvhyYBBQ8VISPAg";
-        if (config["modPort"] == null) config["modPort"] = 12333;
+        config.Remove("modPort"); // the UDP port, before 1.6.0
         return config;
     }
 
