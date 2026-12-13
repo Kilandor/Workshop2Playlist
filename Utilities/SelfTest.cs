@@ -305,7 +305,7 @@ internal static class SelfTest
         string uid = core.debugRequests[0].uid;
         var saved = W2PCore.debugReadSavedQueue()?.requests?.Where(r => r.uid == uid).ToList() ?? new List<SavedRequest>();
         Check("persist: request saved to disk", saved.Count == 1 && saved[0].request?.User == TestUser,
-            W2PCore.debugQueueFilePath);
+            W2PCore.debugQueueFileName);
 
         // Take it off the playlist and the queue, as if the game was closed and the playlist changed.
         await ClearRequests();

@@ -12,6 +12,7 @@ using ZeepSDK.ChatCommands;
 using ZeepSDK.Racing;
 using ZeepSDK.Scripting;
 using ZeepSDK.Settings;
+using ZeepSDK.Settings.Drawers;
 using ZeepSDK.Storage;
 using ZeepSDK.UI;
 
@@ -19,7 +20,7 @@ namespace Workshop2Playlist;
 
 [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
 [BepInDependency("ZeepSDK", "2.7.6")] // settings tabs need 2.7.6
-[BepInDependency("ZtreamerBot")]
+[BepInDependency("ZtreamerBot", "3.0.0")] // message channels need 3.0.0
 public class Plugin : BaseUnityPlugin
 {
     private Harmony harmony;
@@ -47,6 +48,8 @@ public class Plugin : BaseUnityPlugin
     public ConfigEntry<bool> requestsWindowEnabled;
     public ConfigEntry<bool> requestsWindowShowList;
     public ConfigEntry<bool> requestsWindowHideWhenEmpty;
+    public ConfigEntry<bool> requestsWindowNearRoundEnd;
+    public ConfigEntry<int> requestsWindowRoundEndSeconds;
     public ConfigEntry<int> requestsWindowMaxTracks;
     public ConfigEntry<float> requestsWindowOpacity;
     public ConfigEntry<int> requestsWindowWidth;
@@ -93,18 +96,20 @@ public class Plugin : BaseUnityPlugin
 #endif
         
         // Restored the first time a level loads while hosting.
-        Core.loadSavedQueue();
+        // One mod storage folder for the saved queue and the window position.
+        var storage = StorageApi.CreateModStorage(this);
+        Core.loadSavedQueue(storage);
         RacingApi.LevelLoaded += Core.levelLoaded;
         ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom += Core.onCreatedLobby;
         ZeepSDK.Multiplayer.MultiplayerApi.DisconnectedFromGame += Core.onLeftLobby;
         ZeepkistNetwork.ChatMessageReceived += W2PCore.onChatMessage;
         //Register Events
-        ZtreamerBot.Plugin.Instance.StreamerBotUDPAction += OnStreamerbotUDPEvent;
+        ToolLink.Open(HandleStreamerbotMessage);
         
         //Register Zua Functions
         ScriptingApi.RegisterFunction<ZuaFunctions.AddWorkshopItem>();
 
-        requestsWindow = new RequestsWindow(StorageApi.CreateModStorage(this));
+        requestsWindow = new RequestsWindow(storage);
         UIApi.AddZeepGUIDrawer(requestsWindow);
        
         Logger.LogInfo($"Plugin {MyPluginInfo.PLUGIN_GUID} is loaded!");
@@ -116,7 +121,7 @@ public class Plugin : BaseUnityPlugin
         ZeepSDK.Multiplayer.MultiplayerApi.CreatedRoom -= Core.onCreatedLobby;
         ZeepSDK.Multiplayer.MultiplayerApi.DisconnectedFromGame -= Core.onLeftLobby;
         ZeepkistNetwork.ChatMessageReceived -= W2PCore.onChatMessage;
-        ZtreamerBot.Plugin.Instance.StreamerBotUDPAction -= OnStreamerbotUDPEvent;
+        ToolLink.Close();
         if (requestsWindow != null)
         {
             requestsWindow.SavePending();
@@ -161,15 +166,15 @@ public class Plugin : BaseUnityPlugin
         autoQueueEnabled = Bind("2. Requests", "Auto-queue", true,
             "After you queue next once, keep queuing requests until the queue is empty.");
         autoQueueStayOn = Bind("2. Requests", "Auto-queue stays on", false,
-            "Keep auto-queue on after the queue empties, so new requests are queued without pressing next.");
+            "Keep auto-queue on after the queue empties.");
         keepRequestsOnPlaylistLoad = Bind("2. Requests", "Keep on playlist change", true,
             "Carry waiting requests over when you load a different playlist.");
         preDownloadEnabled = Bind("2. Requests", "Pre-download tracks", true,
             "Download requested tracks before adding them to the playlist.");
         searchRequestsEnabled = Bind("2. Requests", "Search by name", true,
-            "Requests without a link search for a track by name, \"name by author\" or \"by author\". Only a search that finds exactly one track is added; otherwise it's refunded.");
+            "Requests without a link search for a track by name, \"name by author\".");
         restoreQueueEnabled = Bind("2. Requests", "Auto-restore in new lobbies", true,
-            "Waiting requests are always saved. When you create a lobby, bring them back on their own, adding missing tracks to the playlist again. Anywhere else, or with this off, use /w2p restore.");
+            "When you create a lobby auto load saved request. Anywhere else, or with this off, use /w2p restore.");
 
         // 3. Limits
         maxRequestsPerUser = Bind("3. Limits", "Max requests per user", 0,
@@ -183,9 +188,9 @@ public class Plugin : BaseUnityPlugin
         randomPackSelection = Bind("3. Limits", "Random pack selection", true,
             "Pick a pack's tracks at random; off takes them in order.");
         allowPacks = Bind("3. Limits", "Allow packs", true,
-            "Accept Steam links to packs. Off: single tracks only (a track from a pack can still be requested by its zeepki.st link or by name). A Streamer.bot reward can override this.");
+            "Accept Steam links to packs.");
         maxAuthorTimeSec = Bind("3. Limits", "Max author time", 0,
-            "Refuse tracks whose author medal time is longer than this, in seconds (0 = no limit). Pack tracks over it are left out. A Streamer.bot reward can override this.",
+            "Refuse tracks whose author medal time is longer than this, in seconds (0 = no limit). Pack tracks over it are left out.",
             new AcceptableValueRange<int>(0, 3600));
 
         // 4. Keys (all unbound by default)
@@ -203,6 +208,11 @@ public class Plugin : BaseUnityPlugin
             "Show a window with the requests still waiting while you host.");
         requestsWindowHideWhenEmpty = Bind("5. Requests window", "Hide when empty", true,
             "Hide the window while no requests are waiting.");
+        requestsWindowNearRoundEnd = Bind("5. Requests window", "Show only near round end", false,
+            "Show the window only near the end of a round, and between rounds.");
+        requestsWindowRoundEndSeconds = Bind("5. Requests window", "Round end seconds", 30,
+            "With \"Show only near round end\" on, the window shows once the round timer is below this many seconds.",
+            new AcceptableValueRange<int>(1, 3600));
         requestsWindowOpacity = Bind("5. Requests window", "Opacity", 0.6f,
             "How see-through the window background is (0.1 = almost clear, 1 = solid). Text stays solid.",
             new AcceptableValueRange<float>(0.1f, 1f));
@@ -212,7 +222,7 @@ public class Plugin : BaseUnityPlugin
             "The most tracks the list shows; the rest are summed up as \"+N more\".",
             new AcceptableValueRange<int>(1, 50));
         requestsWindowHeight = Bind("5. Requests window", "Window height", 200,
-            "Height of the window with the list showing, in pixels. Resizing the window by its corner updates it.",
+            "Height of the window, in pixels. Resizing the window by its corner updates it.",
             new AcceptableValueRange<int>(80, 1200));
         requestsWindowWidth = Bind("5. Requests window", "Window width", 300,
             "Width of the window, in pixels. Resizing the window by its corner updates it.",
@@ -243,17 +253,41 @@ public class Plugin : BaseUnityPlugin
     }
 
     // Groups the sections into tabs in ZeepSDK's mod settings. Section names stay as they are, so
-    // saved settings carry over. Every section has to be listed: one that isn't shows below the tabs.
+    // saved settings carry over. Every section has to be listed: one that isn't is left out.
+    // ZeepSDK lists a section's settings by name and has no order option, so the "5. Requests
+    // window" section is laid out by hand to put "Round end seconds" right under its toggle.
     private void SettingsTabs()
     {
-        SettingsApi.ConfigureModSettingsTabs(this, tabs =>
+        SettingsApi.RegisterModSettingsDrawers(this, context => new IZeepSettingsDrawer[]
         {
-            tabs.Tab("General", "1. General", "9. Dev / Debug");
-            tabs.Tab("Requests", "2. Requests");
-            tabs.Tab("Limits", "3. Limits");
-            tabs.Tab("Keys", "4. Keys");
-            tabs.Tab("Window", "5. Requests window", "6. Window style");
+            context.CreateTabbedSectionsDrawer(tabs =>
+            {
+                tabs.Tab("General", "1. General", "9. Dev / Debug");
+                tabs.Tab("Requests", "2. Requests");
+                tabs.Tab("Limits", "3. Limits");
+                tabs.Tab("Keys", "4. Keys");
+                var window = tabs.Tab("Window");
+                window.Drawer(new ZeepSettingsHeaderDrawer("5. Requests window"));
+                foreach (var entry in RequestsWindowSettingsOrder(context))
+                    window.Entry(entry);
+                window.Section("6. Window style");
+            })
         });
+    }
+
+    // The "5. Requests window" settings in ZeepSDK's usual (by name) order, with "Round end
+    // seconds" moved to just below "Show only near round end".
+    private System.Collections.Generic.List<ConfigEntryBase> RequestsWindowSettingsOrder(ModSettingsDrawerBuildContext context)
+    {
+        var entries = new System.Collections.Generic.List<ConfigEntryBase>();
+        if (context.EntriesBySection.TryGetValue("5. Requests window", out var section))
+            entries.AddRange(section);
+        if (entries.Remove(requestsWindowRoundEndSeconds))
+        {
+            int toggle = entries.IndexOf(requestsWindowNearRoundEnd);
+            entries.Insert(toggle < 0 ? entries.Count : toggle + 1, requestsWindowRoundEndSeconds);
+        }
+        return entries;
     }
 
     // Config.Bind with a wrapped tooltip, carrying over the saved value of a renamed/moved setting.
@@ -277,64 +311,51 @@ public class Plugin : BaseUnityPlugin
         return entry;
     }
     
-    // Raised on ZtreamerBot's UDP listener thread; hand off to the main thread.
-    public static void OnStreamerbotUDPEvent(string json)
-    {
-        MainThread.Run(() => HandleStreamerbotMessage(json));
-    }
-
-    private static void HandleStreamerbotMessage(string json)
+    // A message of our type from Streamer.bot (or another tool), on the main thread.
+    private static void HandleStreamerbotMessage(JObject message)
     {
         if (!Utilities.CanControlPlaylist())
         {
-            refuseIfRequest(json);
+            refuseIfRequest(message);
             return;
         }
     
-        Utilities.Log($"Received StreamerBot message: {json}", Utilities.LogLevel.Debug);
+        Utilities.Log($"Received StreamerBot message: {message}", Utilities.LogLevel.Debug);
         try
         {
-            var parsed = JObject.Parse(json);
-            Utilities.Log($"Payload: {parsed}", Utilities.LogLevel.Debug);
+            string payloadAction = message["action"]?.ToString();
+            string payloadValue  = message["value"]?.ToString();
 
-            string payloadType   = parsed["type"]?.ToString();
-            string payloadAction = parsed["action"]?.ToString();
-            string payloadValue  = parsed["value"]?.ToString();
-
-            if (payloadType == "workshop2playlist")
+            switch (payloadAction)
             {
-                Utilities.Log($"Type: {payloadType} | Action: {payloadAction}", Utilities.LogLevel.Debug);
-                switch (payloadAction)
+                // v2: value is whatever the viewer typed; the link is found here, not in Streamer.bot.
+                case "addRequest":
+                // v1: value is an already cleaned workshop URL.
+                case "addWorkshopItem":
                 {
-                    // v2: value is whatever the viewer typed; the link is found here, not in Streamer.bot.
-                    case "addRequest":
-                    // v1: value is an already cleaned workshop URL.
-                    case "addWorkshopItem":
-                    {
-                        var request = RequestInfo.FromStreamerbot(parsed);
-                        W2PCore.acknowledge(request);
-                        Core.queueWorkshopItem(payloadValue, request);
-                        break;
-                    }
-                    case "queueNext":
-                        Core.nextRequestQueue();
-                        break;
-                    case "queueSkipNext":
-                        Core.skipNextRequestQueue().Forget("Skip next request");
-                        break;
-                    case "queueReset":
-                        Core.resetRequestQueue();
-                        break;
-                    case "pauseRequests":
-                        Core.pauseRequests();
-                        break;
-                    case "toggleShuffle":
-                        Core.toggleShuffle().Forget("Toggle shuffle");
-                        break;
-                    default:
-                        Utilities.Log($"Unknown or missing action '{payloadAction}' in StreamerBot message.", Utilities.LogLevel.Warning);
-                        break;
+                    var request = RequestInfo.FromStreamerbot(message);
+                    W2PCore.acknowledge(request);
+                    Core.queueWorkshopItem(payloadValue, request);
+                    break;
                 }
+                case "queueNext":
+                    Core.nextRequestQueue();
+                    break;
+                case "queueSkipNext":
+                    Core.skipNextRequestQueue().Forget("Skip next request");
+                    break;
+                case "queueReset":
+                    Core.resetRequestQueue();
+                    break;
+                case "pauseRequests":
+                    Core.pauseRequests();
+                    break;
+                case "toggleShuffle":
+                    Core.toggleShuffle().Forget("Toggle shuffle");
+                    break;
+                default:
+                    Utilities.Log($"Unknown or missing action '{payloadAction}' in StreamerBot message.", Utilities.LogLevel.Warning);
+                    break;
             }
         }
         catch (Exception ex)
@@ -346,14 +367,13 @@ public class Plugin : BaseUnityPlugin
     
     // A request that can't be taken still gets an answer, so Streamer.bot can refund it.
     // Controls (next, skip, ...) are just ignored.
-    private static void refuseIfRequest(string json)
+    private static void refuseIfRequest(JObject message)
     {
         try
         {
-            var parsed = JObject.Parse(json);
-            string action = parsed["action"]?.ToString();
-            if (parsed["type"]?.ToString() == "workshop2playlist" && (action == "addRequest" || action == "addWorkshopItem"))
-                W2PCore.refuseUnavailable(RequestInfo.FromStreamerbot(parsed));
+            string action = message["action"]?.ToString();
+            if (action == "addRequest" || action == "addWorkshopItem")
+                W2PCore.refuseUnavailable(RequestInfo.FromStreamerbot(message));
         }
         catch (Exception ex)
         {
