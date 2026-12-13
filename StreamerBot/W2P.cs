@@ -354,8 +354,9 @@ public class CPHInline
 
     private static readonly object PendingLock = new object();
     private static readonly Dictionary<string, PendingRedeem> Pending = new Dictionary<string, PendingRedeem>();
-    // Redemptions being refunded, or refunded, for no reply: a late answer from the mod isn't
-    // acted on. One whose refund failed is taken out again, so a late answer can still settle it.
+    // Redemptions refunded for no reply (true), or being refunded right now (false): a late answer
+    // from the mod isn't acted on. One whose refund failed is taken out again, so a late answer can
+    // still settle it.
     // (A Dictionary, not HashSet: the W2P Core action only references mscorlib and System.)
     private static readonly Dictionary<string, bool> TimedOut = new Dictionary<string, bool>();
 
@@ -391,7 +392,7 @@ public class CPHInline
                 if (wait <= TimeSpan.Zero)
                 {
                     Pending.Remove(key);
-                    TimedOut[key] = true;
+                    TimedOut[key] = false;
                 }
             }
             if (wait > TimeSpan.Zero)
@@ -420,6 +421,8 @@ public class CPHInline
                     TimedOut.Remove(key);
                 return;
             }
+            lock (PendingLock)
+                TimedOut[key] = true;
 
             try
             {
@@ -465,13 +468,27 @@ public class CPHInline
         }
     }
 
-    // The mod sent the result. False if the redemption was already refunded for no reply.
+    // The mod sent the result. False if the redemption was already refunded for no reply. If that
+    // refund is running right now, waits to see whether it works: if it fails, this result is the
+    // only thing left to settle the redemption.
     private static bool Answered(string key)
     {
-        lock (PendingLock)
+        DateTime giveUp = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (true)
         {
-            Pending.Remove(key);
-            return !TimedOut.Remove(key);
+            lock (PendingLock)
+            {
+                Pending.Remove(key);
+                bool refunded;
+                if (!TimedOut.TryGetValue(key, out refunded))
+                    return true;
+                if (refunded || DateTime.UtcNow > giveUp)
+                {
+                    TimedOut.Remove(key);
+                    return false;
+                }
+            }
+            System.Threading.Thread.Sleep(100);
         }
     }
 
