@@ -63,6 +63,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Kilandor/ZtreamerBot
+          # Pinned so a release builds against a known ZtreamerBot; raise it on purpose.
+          ref: v3.0.0
           path: ZtreamerBot
 
       - uses: actions/setup-dotnet@v4
