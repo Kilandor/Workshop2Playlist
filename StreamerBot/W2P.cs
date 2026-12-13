@@ -12,8 +12,9 @@
 //
 // Platforms: Twitch is built into Streamer.bot. Alt-Stream comes from the separate Alt-Stream
 // Streamer.bot integration (its "Altstream API" action). Its methods are only called by name
-// (through CPH.ExecuteMethod, or by looking them up in its library), so this code compiles and
-// runs without it installed. Setup turns each platform's actions on or off.
+// through CPH.ExecuteMethod, so this code compiles and runs without it installed. Streamer.bot
+// runs each C# action isolated from the others, so nothing else of the integration (its library,
+// its connection) can be reached from here. Setup turns each platform's actions on or off.
 //
 // Settings live in one persisted global, `w2p_config` (JSON), so re-importing an update never
 // loses them. Run the "** W2P Setup" action's test trigger to change them.
@@ -25,7 +26,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -101,7 +101,7 @@ public class CPHInline
         { "error", "@{user} There was a problem adding your request{id}.{refund}" },
         { "requestsOn", "Track requests are now enabled. Use the channel points reward to submit a Steam Workshop or zeepki.st link, or a track name." },
         { "requestsOff", "Track requests are now disabled." },
-        { "rewardsFailed", "Couldn't turn {state} on {platform}: {details}" },
+        { "rewardsFailed", "Couldn't turn {state} on Twitch: {details}" },
     };
 
     // Per-reward settings offered in setup. Each one is sent to the mod in "options"; a setting
@@ -216,8 +216,7 @@ public class CPHInline
         }
 
         string user = FirstNonEmpty(Arg("DisplayName"), Arg("ChannelName"), Arg("Username"));
-        // The reward may still be enabled on Alt-Stream (turning it off needs the login saved in the
-        // Alt-Stream integration), so a redeem while requests are off is refused and refunded.
+        // Alt-Stream rewards can't be turned off from here, so requests that are off are refused.
         if ((bool?)config["requestsOn"] == false)
         {
             bool refunded = redemptionId != "" && AltstreamRedemption(redemptionId, false);
@@ -670,7 +669,7 @@ public class CPHInline
     {
         SetRequestsOn(true);
         Say("requestsOn", null);
-        SetRewards(true, true);
+        ReportRewardFailures(SetRewards(true), true);
         return true;
     }
 
@@ -678,12 +677,12 @@ public class CPHInline
     {
         SetRequestsOn(false);
         Say("requestsOff", null);
-        SetRewards(false, true);
+        ReportRewardFailures(SetRewards(false), false);
         return true;
     }
 
     // Any W2P reward currently usable means requests are on, so toggling turns them all off.
-    // Alt-Stream rewards can stay enabled while requests are off, so for them the last on/off counts.
+    // Alt-Stream rewards can't be checked from here, so for them the last on/off counts.
     public bool RewardsToggle()
     {
         JObject config = LoadConfig();
@@ -691,12 +690,12 @@ public class CPHInline
                      || (PlatformOn(config, Altstream) && (bool?)config["requestsOn"] == true);
         SetRequestsOn(!anyOn);
         Say(anyOn ? "requestsOff" : "requestsOn", null);
-        SetRewards(!anyOn, true);
+        ReportRewardFailures(SetRewards(!anyOn), !anyOn);
         return true;
     }
 
-    // Whether requests are on, for Alt-Stream rewards: they can't always be turned off from here,
-    // so their redeems are refused while this is off.
+    // Whether requests are on, for Alt-Stream rewards: they can't be turned off from here, so
+    // their redeems are refused while this is off.
     private void SetRequestsOn(bool on)
     {
         JObject config = LoadConfig();
@@ -718,60 +717,24 @@ public class CPHInline
     // Streamer.bot start and stream online: requests start off. Failures are only logged.
     public bool OnStartup()
     {
-        JObject config = LoadConfig();
-        ApplyPlatforms(config);
+        ApplyPlatforms(LoadConfig());
         SetRequestsOn(false);
-        SetTwitchRewards(false);
-        // The Alt-Stream integration connects around the same time: wait for it in the background.
-        if (PlatformOn(config, Altstream))
-            System.Threading.Tasks.Task.Run(() => DisableAltstreamRewardsAtStart());
+        SetRewards(false);
         return true;
     }
 
-    private async System.Threading.Tasks.Task DisableAltstreamRewardsAtStart()
-    {
-        try
-        {
-            for (int i = 0; i < 12 && !AltstreamConnected(); i++)
-                await System.Threading.Tasks.Task.Delay(5000);
-            // Turned on in the meantime: leave them.
-            if ((bool?)LoadConfig()["requestsOn"] != true)
-                SetAltstreamRewards(false);
-        }
-        catch (Exception e)
-        {
-            CPH.LogWarn("[W2P] Turning the Alt-Stream rewards off at start failed: " + e);
-        }
-    }
-
-    // Turns every W2P reward on or off on each platform that's on. With report, each platform's
-    // chat is told about its rewards that didn't change.
-    private void SetRewards(bool on, bool report)
-    {
-        List<string> twitch = SetTwitchRewards(on);
-        if (report)
-            ReportRewardFailures(twitch, on, Twitch);
-        List<string> altstream = SetAltstreamRewards(on);
-        if (report)
-            ReportRewardFailures(altstream, on, Altstream);
-    }
-
-    // A reward setup is still asking the limits for stays closed until they're all answered.
-    private string RewardInSetup()
-    {
-        JObject setup = SetupState();
-        return (bool?)setup["matchWhenDone"] == true ? (string)setup["rewardId"] : null;
-    }
-
-    // Returns one line per reward that didn't change.
-    private List<string> SetTwitchRewards(bool on)
+    // Turns every W2P Twitch reward on or off; returns one line per reward that didn't change.
+    // (Alt-Stream rewards aren't changed: see SetRequestsOn.)
+    private List<string> SetRewards(bool on)
     {
         JObject config = LoadConfig();
         var failures = new List<string>();
         if (!PlatformOn(config, Twitch))
             return failures;
         bool pause = (string)config["rewardMethod"] == "pause";
-        string configuring = on ? RewardInSetup() : null;
+        // A reward setup is still asking the limits for stays closed until they're all answered.
+        JObject setup = SetupState();
+        string configuring = on && (bool?)setup["matchWhenDone"] == true ? (string)setup["rewardId"] : null;
         foreach (var property in ((JObject)config["rewards"]).Properties())
         {
             if (property.Name == configuring || IsAltstreamKey(property.Name))
@@ -783,41 +746,15 @@ public class CPHInline
         return failures;
     }
 
-    // Returns one line per reward that didn't change. Ones that couldn't be turned off because the
-    // Alt-Stream login isn't saved are only logged: their redeems are refunded instead.
-    private List<string> SetAltstreamRewards(bool on)
-    {
-        JObject config = LoadConfig();
-        var failures = new List<string>();
-        if (!PlatformOn(config, Altstream))
-            return failures;
-        string configuring = on ? RewardInSetup() : null;
-        foreach (var property in ((JObject)config["rewards"]).Properties())
-        {
-            if (property.Name == configuring || !IsAltstreamKey(property.Name))
-                continue;
-            string problem = SetAltstreamRewardState(property.Value as JObject, on);
-            if (problem == null)
-                continue;
-            string line = RewardTitle(property.Name, property.Value as JObject) + " (" + problem + ")";
-            if (problem == AltstreamUnavailable || (problem == AltstreamNoLogin && !on))
-                CPH.LogInfo("[W2P] Not turned " + (on ? "on: " : "off, so its redeems are refunded: ") + line);
-            else
-                failures.Add(line);
-        }
-        return failures;
-    }
-
-    private void ReportRewardFailures(List<string> failures, bool on, string platform)
+    private void ReportRewardFailures(List<string> failures, bool on)
     {
         if (failures.Count == 0)
             return;
         Say("rewardsFailed", new Dictionary<string, string>
         {
             { "state", on ? "on" : "off" },
-            { "platform", platform == Altstream ? "Alt-Stream" : "Twitch" },
             { "details", string.Join("; ", failures) },
-        }, platform);
+        }, Twitch);
     }
 
     private Streamer.bot.Plugin.Interface.TwitchReward FindReward(string rewardId)
@@ -933,7 +870,7 @@ public class CPHInline
                 var list = new JArray();
                 var lines = new StringBuilder(step == "edit"
                     ? "Which reward's settings do you want to change (number)?\n\n"
-                    : "Which reward should stop taking track requests (number)? It's also disabled on its platform.\n\n");
+                    : "Which reward should stop taking track requests (number)? A Twitch reward is also disabled on Twitch.\n\n");
                 foreach (var property in ((JObject)config["rewards"]).Properties())
                 {
                     list.Add(property.Name);
@@ -962,40 +899,43 @@ public class CPHInline
             case "addPlatform":
                 prompt = "Which platform is the reward on (number)?\n\n1. Twitch\n2. Alt-Stream\n\nType 0 to go back.";
                 break;
+            case "altstreamChannel":
+                prompt = "What's your Alt-Stream channel name, as in altstream.online/<name>? Your rewards are read from it.\n\n"
+                         + "Type 0 to go back.";
+                break;
             case "addAltstream":
             {
-                List<AltstreamReward> found = AltstreamRewards();
+                List<AltstreamReward> found = AltstreamRewards((string)state["altstreamChannel"] ?? "");
                 if (found != null)
                 {
-                    // If Alt-Stream leaves this out of its reply it reads as off on every reward, so
-                    // only believe it when at least one is on.
-                    bool inputKnown = false;
-                    foreach (AltstreamReward reward in found)
-                        inputKnown |= reward.InputRequired;
                     var list = new JArray();
-                    var lines = new StringBuilder("Pick the Alt-Stream reward to use for track requests (number):\n\n");
+                    var lines = new StringBuilder("Pick the reward to use for track requests (number), from Alt-Stream channel "
+                                                  + (string)state["altstreamChannel"] + ":\n\n");
                     foreach (AltstreamReward reward in found)
                     {
                         if (AltstreamRewardKey(config, reward.Id, reward.Name) != null)
                             continue;
                         list.Add(new JObject { ["id"] = reward.Id, ["name"] = reward.Name });
                         lines.Append(list.Count).Append(". ").Append(reward.Name).Append(" (").Append(reward.Cost).Append(")");
-                        if (inputKnown && !reward.InputRequired)
+                        if (!reward.InputRequired)
                             lines.Append("  [user input is off: turn it on on Alt-Stream]");
                         lines.Append("\n");
                     }
                     if (list.Count == 0)
-                        lines.Append("No other rewards found. Create one on Alt-Stream first.\n");
-                    lines.Append("\nType 0 to go back.");
+                        lines.Append("No other rewards found.\n");
+                    lines.Append("\nOnly rewards that are enabled on Alt-Stream are listed. While requests are off, "
+                                 + "redeems are refunded: Streamer.bot can't turn Alt-Stream rewards on or off.\n\n"
+                                 + "Type 0 to go back.");
                     state["altstreamList"] = list;
                     prompt = lines.ToString();
                     break;
                 }
-                // The list couldn't be read (not connected, or a changed integration): ask for the name.
+                // The list couldn't be read: ask for the name.
                 state.Remove("altstreamList");
-                prompt = "Couldn't read the rewards from Alt-Stream, so type the name of the Alt-Stream reward to use for track requests, exactly as it's "
+                prompt = "Couldn't read the rewards from Alt-Stream (the Streamer.bot log says why), so type the name of the Alt-Stream reward to use for track requests, exactly as it's "
                          + "named on Alt-Stream. Turn on its user input there, so viewers can type a link or name.\n\n"
-                         + "Type 0 to go back.";
+                         + "Alt-Stream rewards can't be turned on or off from Streamer.bot: while requests are off, "
+                         + "their redeems are refunded.\n\nType 0 to go back.";
                 answer = unmatchedAltstreamReward;
                 break;
             }
@@ -1035,8 +975,6 @@ public class CPHInline
                 foreach (var property in rewards.Properties())
                     lines.Append("  ").Append(RewardTitle(property.Name, (JObject)property.Value)).Append(SettingsSummary((JObject)property.Value)).Append("\n");
                 lines.Append("When requests are off, Twitch rewards are: ").Append((string)config["rewardMethod"] == "pause" ? "paused" : "disabled").Append("\n");
-                if (PlatformOn(config, Altstream))
-                    lines.Append("Alt-Stream rewards are disabled, or refunded if your Alt-Stream login isn't saved\n");
                 lines.Append("Platforms: Twitch ").Append(PlatformOn(config, Twitch) ? "on" : "off")
                      .Append(", Alt-Stream ").Append(PlatformOn(config, Altstream) ? "on" : "off").Append("\n\n");
                 lines.Append("1. Add a reward\n");
@@ -1107,7 +1045,7 @@ public class CPHInline
                         if (twitch && altstream)
                             next = "addPlatform";
                         else if (altstream)
-                            next = "addAltstream";
+                            next = AddAltstreamStep(state);
                         else if (twitch)
                             next = "add";
                         else
@@ -1129,8 +1067,22 @@ public class CPHInline
                 }
                 break;
             case "addPlatform":
-                next = input == "1" ? "add" : input == "2" ? "addAltstream" : "addPlatform";
+                next = input == "1" ? "add"
+                    : input != "2" ? "addPlatform"
+                    : AddAltstreamStep(state);
                 break;
+            case "altstreamChannel":
+            {
+                // A pasted channel address works too.
+                string channel = input.TrimEnd('/');
+                channel = channel.Substring(channel.LastIndexOf('/') + 1).TrimStart('@');
+                next = "altstreamChannel";
+                if (channel == "")
+                    break;
+                state["altstreamChannel"] = channel;
+                next = "addAltstream";
+                break;
+            }
             case "addAltstream":
             {
                 string name = input;
@@ -1167,15 +1119,7 @@ public class CPHInline
                 state["rewardId"] = key;
                 state["setting"] = 0;
                 next = RewardSettings.Length > 0 ? "setting" : "menu";
-                state["notice"] = "Added " + RewardTitle(key, added) + ".";
-                // Closed while its settings are asked, like a Twitch reward (see "add").
-                string closeProblem = SetAltstreamRewardState(added, false);
-                if (closeProblem != null && closeProblem != AltstreamUnavailable && closeProblem != AltstreamNoLogin)
-                    state["notice"] = "Added " + RewardTitle(key, added) + ", but couldn't turn it off while setting it up (" + closeProblem + ").";
-                if (next == "menu")
-                    MatchOtherRewards(config, key, state);
-                else
-                    state["matchWhenDone"] = true;
+                state["notice"] = "Added " + RewardTitle(key, RewardConfig(config, key)) + ".";
                 break;
             }
             case "platforms":
@@ -1207,22 +1151,12 @@ public class CPHInline
                 var rewards = (JObject)config["rewards"];
                 if (step == "remove" && IsAltstreamKey(rewardId))
                 {
+                    // Alt-Stream rewards can't be turned off from here.
                     string title = RewardTitle(rewardId, RewardConfig(config, rewardId));
-                    string problem = SetAltstreamRewardState(RewardConfig(config, rewardId), false);
-                    if (problem != null && problem != AltstreamUnavailable && problem != AltstreamNoLogin
-                        && problem != AltstreamRewardNotFound)
-                    {
-                        state["notice"] = "Couldn't disable " + title + " on Alt-Stream (" + problem
-                                          + "), so it was kept. Disable it on Alt-Stream first, then remove it here.";
-                        break;
-                    }
                     rewards.Remove(rewardId);
                     SaveConfig(config);
-                    state["notice"] = "Removed " + title + (problem == null
-                        ? ". It's now disabled on Alt-Stream; delete it there if you don't need it anymore."
-                        : problem == AltstreamRewardNotFound
-                            ? ". It wasn't found on Alt-Stream."
-                            : ". Turn it off or delete it on Alt-Stream: its redeems are no longer handled here.");
+                    state["notice"] = "Removed " + title + ". Turn it off or delete it on Alt-Stream: its redeems "
+                                      + "are no longer handled here.";
                     break;
                 }
                 if (step == "remove")
@@ -1322,16 +1256,6 @@ public class CPHInline
     // reward is usable), otherwise left paused or disabled like the rest.
     private void MatchOtherRewards(JObject config, string rewardId, JObject state)
     {
-        if (IsAltstreamKey(rewardId))
-        {
-            if ((bool?)config["requestsOn"] != true)
-                return;
-            string altstreamProblem = SetAltstreamRewardState(RewardConfig(config, rewardId), true);
-            if (altstreamProblem != null && altstreamProblem != AltstreamUnavailable)
-                state["notice"] = "Couldn't turn " + RewardTitle(rewardId, RewardConfig(config, rewardId))
-                                  + " on (" + altstreamProblem + "). Turn it on on Alt-Stream.";
-            return;
-        }
         if (!RequestsAreOn(config, rewardId))
             return;
         string problem = SetRewardState(rewardId, true, (string)config["rewardMethod"] == "pause");
@@ -1663,161 +1587,69 @@ public class CPHInline
         public string Id;
         public string Name;
         public int Cost;
-        public bool Enabled;
         public bool InputRequired;
     }
 
-    private const string AltstreamUnavailable = "couldn't read the rewards from Alt-Stream";
-    private const string AltstreamRewardNotFound = "not found on Alt-Stream";
-    private const string AltstreamNoLogin = "the Alt-Stream login isn't saved in Streamer.bot or has expired; run \"Set Credentials Altstream\" to save it";
-
-    // The Alt-Stream integration's client class, for what its actions don't offer (listing rewards
-    // and turning them on or off). Streamer.bot can hold several copies of the library, each with
-    // its own connection and login, so callers try every connected one, newest first.
-    private static List<Type> AltstreamClients()
+    // The setup step for adding an Alt-Stream reward: asks for the channel if it isn't known.
+    private string AddAltstreamStep(JObject state)
     {
-        var clients = new List<Type>();
-        foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (assembly.GetName().Name != "StreamerBotAltstream")
-                continue;
-            Type client = assembly.GetType("StreamerBotAltstream.AltStreamClient", false);
-            if (client != null && AltstreamChannel(client) != "")
-                clients.Insert(0, client);
-        }
-        return clients;
+        string channel = AltstreamChannel();
+        state["altstreamChannel"] = channel;
+        return channel == "" ? "altstreamChannel" : "addAltstream";
     }
 
-    private static string AltstreamChannel(Type client)
+    // The streamer's Alt-Stream channel name, from the integration. "" if it doesn't say.
+    private string AltstreamChannel()
     {
-        PropertyInfo channel = client.GetProperty("ChannelName", BindingFlags.Public | BindingFlags.Static);
-        return channel == null ? "" : channel.GetValue(null, null) as string ?? "";
+        // The integration answers by setting the action's arguments.
+        CPH.SetArgument("Username", "");
+        object channel;
+        if (AltstreamCall("GetBroadcasterInfo", new Dictionary<string, object>()) && CPH.TryGetArg("Username", out channel))
+            return (channel as string ?? "").Trim();
+        return "";
     }
 
-    private static bool AltstreamConnected()
+    // The channel's enabled rewards, from Alt-Stream's public API (no login or token needed).
+    // Null if they couldn't be read.
+    private List<AltstreamReward> AltstreamRewards(string channel)
     {
-        return AltstreamClients().Count > 0;
-    }
-
-    // Calls a method of the integration's client. Null if it's missing or failed; empty if it
-    // couldn't be run (not connected, or not logged in).
-    private Dictionary<string, object> AltstreamClientCall(Type client, string method, params object[] arguments)
-    {
+        if (channel == "")
+            return null;
         try
         {
-            MethodInfo found = client.GetMethod(method, Type.GetTypeArray(arguments));
-            if (found == null)
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var request = (HttpWebRequest)WebRequest.Create(
+                "https://altstream.online/api/v1/channels/" + Uri.EscapeDataString(channel) + "/rewards");
+            request.UserAgent = "Workshop2Playlist";
+            request.Timeout = 10000;
+            request.ReadWriteTimeout = 10000;
+            string json;
+            using (var response = request.GetResponse())
+            using (var reader = new System.IO.StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                json = reader.ReadToEnd();
+
+            var rewards = new List<AltstreamReward>();
+            foreach (JToken reward in (JArray)JObject.Parse(json)["data"]["rewards"])
             {
-                CPH.LogWarn("[W2P] The Alt-Stream integration has no " + method + " that fits; it may have changed in an update.");
-                return null;
+                // "Highlight my message" rewards don't arrive as redeems.
+                if ((bool?)reward["isHighlight"] == true)
+                    continue;
+                rewards.Add(new AltstreamReward
+                {
+                    Id = (string)reward["id"] ?? "",
+                    Name = ((string)reward["name"] ?? "").Trim(),
+                    Cost = (int?)reward["cost"] ?? 0,
+                    InputRequired = (bool?)reward["requireUserInput"] != false,
+                });
             }
-            return found.Invoke(null, arguments) as Dictionary<string, object>;
+            CPH.LogInfo("[W2P] Read " + rewards.Count + " Alt-Stream rewards.");
+            return rewards;
         }
         catch (Exception e)
         {
-            CPH.LogWarn("[W2P] Alt-Stream " + method + " failed: " + (e.InnerException ?? e));
+            CPH.LogWarn("[W2P] Reading the rewards of Alt-Stream channel \"" + channel + "\" failed: " + e);
             return null;
         }
-    }
-
-    // The channel's Alt-Stream rewards, disabled ones included. Null if they couldn't be read.
-    private List<AltstreamReward> AltstreamRewards()
-    {
-        foreach (Type client in AltstreamClients())
-        {
-            Dictionary<string, object> result = AltstreamClientCall(client, "GetRewardsInfo", AltstreamChannel(client));
-            object found;
-            if (result == null || !result.TryGetValue("Rewards", out found) || found == null)
-                continue;
-            try
-            {
-                var rewards = new List<AltstreamReward>();
-                foreach (JToken token in JArray.FromObject(found))
-                {
-                    var reward = (JObject)token;
-                    rewards.Add(new AltstreamReward
-                    {
-                        Id = (string)Field(reward, "id") ?? "",
-                        Name = ((string)Field(reward, "name") ?? "").Trim(),
-                        Cost = (int?)Field(reward, "cost") ?? 0,
-                        Enabled = (bool?)Field(reward, "enabled") == true,
-                        InputRequired = (bool?)Field(reward, "requireUserInput") == true,
-                    });
-                }
-                return rewards;
-            }
-            catch (Exception e)
-            {
-                CPH.LogWarn("[W2P] Reading the Alt-Stream rewards failed: " + e);
-            }
-        }
-        return null;
-    }
-
-    private static JToken Field(JObject item, string name)
-    {
-        return item.GetValue(name, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static AltstreamReward FindAltstreamReward(List<AltstreamReward> rewards, JObject reward)
-    {
-        string id = (string)reward["rewardId"] ?? "";
-        string name = ((string)reward["name"] ?? "").Trim();
-        foreach (AltstreamReward candidate in rewards)
-            if (id != "" && candidate.Id == id)
-                return candidate;
-        foreach (AltstreamReward candidate in rewards)
-            if (name != "" && string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))
-                return candidate;
-        return null;
-    }
-
-    // Enables or disables one Alt-Stream reward (Alt-Stream has no pause), then checks it changed.
-    // Returns null when it worked, otherwise why not.
-    private string SetAltstreamRewardState(JObject reward, bool on)
-    {
-        List<AltstreamReward> rewards = AltstreamRewards();
-        if (rewards == null || reward == null)
-            return AltstreamUnavailable;
-        AltstreamReward current = FindAltstreamReward(rewards, reward);
-        if (current == null)
-            return AltstreamRewardNotFound;
-        if (current.Enabled == on)
-            return null;
-        int id;
-        if (!int.TryParse(current.Id, out id))
-            return "its id isn't a number";
-
-        // Only a copy of the library that's logged in sends the change; the others return nothing.
-        bool sent = false;
-        bool failed = false;
-        foreach (Type client in AltstreamClients())
-        {
-            Dictionary<string, object> result = AltstreamClientCall(client, "SetRewardState", id, on);
-            if (result == null)
-                failed = true;
-            else if (result.Count > 0)
-            {
-                sent = true;
-                break;
-            }
-        }
-        if (!sent)
-            return failed ? "the Alt-Stream integration reported an error; see the Streamer.bot log" : AltstreamNoLogin;
-
-        // Its reply doesn't reliably say whether it worked, so look at the reward again.
-        for (int i = 0; i < 4; i++)
-        {
-            rewards = AltstreamRewards();
-            current = rewards == null ? null : FindAltstreamReward(rewards, reward);
-            if (current != null && current.Enabled == on)
-                return null;
-            // Dropped from the list: it only lists the enabled ones.
-            if (!on && rewards != null && current == null)
-                return null;
-            System.Threading.Thread.Sleep(500);
-        }
-        return "Alt-Stream didn't confirm the change";
     }
 
     // Fulfils (or refunds) an Alt-Stream redemption. True if the Alt-Stream integration ran it.
