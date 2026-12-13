@@ -967,6 +967,11 @@ public class CPHInline
                 List<AltstreamReward> found = AltstreamRewards();
                 if (found != null)
                 {
+                    // If Alt-Stream leaves this out of its reply it reads as off on every reward, so
+                    // only believe it when at least one is on.
+                    bool inputKnown = false;
+                    foreach (AltstreamReward reward in found)
+                        inputKnown |= reward.InputRequired;
                     var list = new JArray();
                     var lines = new StringBuilder("Pick the Alt-Stream reward to use for track requests (number):\n\n");
                     foreach (AltstreamReward reward in found)
@@ -975,7 +980,7 @@ public class CPHInline
                             continue;
                         list.Add(new JObject { ["id"] = reward.Id, ["name"] = reward.Name });
                         lines.Append(list.Count).Append(". ").Append(reward.Name).Append(" (").Append(reward.Cost).Append(")");
-                        if (!reward.InputRequired)
+                        if (inputKnown && !reward.InputRequired)
                             lines.Append("  [user input is off: turn it on on Alt-Stream]");
                         lines.Append("\n");
                     }
@@ -1806,6 +1811,9 @@ public class CPHInline
             rewards = AltstreamRewards();
             current = rewards == null ? null : FindAltstreamReward(rewards, reward);
             if (current != null && current.Enabled == on)
+                return null;
+            // Dropped from the list: it only lists the enabled ones.
+            if (!on && rewards != null && current == null)
                 return null;
             System.Threading.Thread.Sleep(500);
         }
