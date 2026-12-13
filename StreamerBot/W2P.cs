@@ -1281,6 +1281,9 @@ public class CPHInline
                 config["platforms"][platform] = on;
                 SaveConfig(config);
                 ApplyPlatforms(config);
+                if (!on && platform == Altstream)
+                    state["notice"] = "Alt-Stream is off. Turn your track request reward off on Alt-Stream too: it can't be "
+                                      + "turned off from here, and its redeems are no longer added or refunded.";
                 if (on && platform == Twitch)
                     state["notice"] = "Twitch is on. Use !ttr to open its track request rewards.";
                 if (on && platform == Altstream)
