@@ -243,7 +243,7 @@ Sent whenever the request queue changes (added, played, skipped, reset, restored
 
 ## What the Streamer.bot import does (as a reference)
 
-**Connection.** [ZtreamerBot's own Streamer.bot import](https://github.com/Kilandor/ZtreamerBot/blob/master/Examples/StreamerBot/ZtreamerBot-Dispatcher.sb) adds the `ZtreamerBot` WebSocket client and the `ZtreamerBot - DoAction Dispatcher` action. The Dispatcher runs the action named in each message from the mod and gives it `args` as arguments, so `W2PHandleRedmptionStatus` and `UpdateTrackQueueCount` are actions in the W2P import. To send, W2P's code calls `CPH.WebsocketSend(json, client)`. `client` is the client's position in Streamer.bot's list; W2P learns it from `%wsIdx%` when the client connects (the `W2P Game Connected` action).
+**Connection.** [ZtreamerBot's own Streamer.bot import](https://github.com/Kilandor/ZtreamerBot/blob/master/Examples/StreamerBot/ZtreamerBot-Dispatcher.sb) adds the `ZtreamerBot` WebSocket client and the `ZtreamerBot - DoAction Dispatcher` action. The Dispatcher runs the action named in each message from the mod and gives it `args` as arguments, so `W2PHandleRedmptionStatus` and `UpdateTrackQueueCount` are actions in the W2P import. To send, W2P's code calls `CPH.WebsocketSend(json, client)`. `client` is the client's position in Streamer.bot's list; W2P learns it from `%wsIdx%` when the client connects and forgets it when it disconnects (the `W2P Game Connected` and `W2P Game Disconnected` actions).
 
 **Your own Streamer.bot action** can send a request too. This C# sub-action asks for a track, for a game connected as the first WebSocket client (0):
 

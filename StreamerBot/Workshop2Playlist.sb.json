@@ -159,6 +159,14 @@
             "type": 18002,
             "enabled": true,
             "exclusions": []
+          },
+          {
+            "name": "Reply Received",
+            "eventName": "Reply Received",
+            "id": "ca1ade1a-c4dd-437d-9b14-bd9268e00305",
+            "type": 18002,
+            "enabled": true,
+            "exclusions": []
           }
         ],
         "subActions": [
@@ -369,6 +377,53 @@
             "saveResultToVariable": false,
             "saveToVariable": null,
             "id": "985c76f5-09f0-4c43-ae34-d6370c2fde4c",
+            "weight": 0.0,
+            "type": 99998,
+            "parentId": null,
+            "enabled": true,
+            "index": 1
+          }
+        ],
+        "collapsedGroups": []
+      },
+      {
+        "id": "2b9dd25a-766e-49bf-af0b-f5e21e11036f",
+        "queue": "00000000-0000-0000-0000-000000000000",
+        "enabled": true,
+        "excludeFromHistory": true,
+        "excludeFromPending": true,
+        "name": "W2P Game Disconnected",
+        "group": "Workshop2Playlist",
+        "alwaysRun": false,
+        "randomAction": false,
+        "concurrent": false,
+        "triggers": [
+          {
+            "clientId": "7bad39c6-6e15-4324-8ce8-ec1ff5ef0f92",
+            "id": "27a70f8c-7c62-430b-8951-677392e5c81e",
+            "type": 804,
+            "enabled": true,
+            "exclusions": []
+          }
+        ],
+        "subActions": [
+          {
+            "value": "Runs when the ZtreamerBot WebSocket client disconnects from Zeepkist, or can't connect.",
+            "color": "#0080FF",
+            "id": "54dcc30f-4061-4e8a-8ac8-14865fc6f4d1",
+            "weight": 0.0,
+            "type": 1009,
+            "parentId": null,
+            "enabled": true,
+            "index": 0
+          },
+          {
+            "executeCodeId": "f49d6a5d-3fb7-4478-8414-e072a78f58d4",
+            "method": "OnGameDisconnected",
+            "runOnUiThread": false,
+            "saveResultToVariable": false,
+            "saveToVariable": null,
+            "id": "ba2f8418-2bc1-45c4-9f0c-146266218261",
             "weight": 0.0,
             "type": 99998,
             "parentId": null,

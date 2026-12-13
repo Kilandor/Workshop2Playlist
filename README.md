@@ -40,7 +40,7 @@ An older import still works with the new mod as long as UDP stays on in Streamer
 Alt-Stream redeems work through the [Alt-Stream Streamer.bot integration](https://forgejo.bear-den.org/Ixvari/streamer-bot-altstream). It's a separate project, still in beta.
 1. Install the Alt-Stream integration by following its own instructions, then do the **Streamer.bot Setup** above (you can skip the Twitch reward steps if you only stream on Alt-Stream).
 2. On Alt-Stream, create the track request reward and turn its user input on.
-3. Run **\*\* W2P Setup** again, choose **Platforms** and turn **Alt-Stream** on. This also turns on the same chat commands as on Twitch (**!ttr**, **!w2pnext** and the rest, with the same permissions) for Alt-Stream chat. Turn **Twitch** off there if you don't use it.
+3. Run **\*\* W2P Setup** again, choose **Platforms** and turn **Alt-Stream** on. This also turns on the same chat commands as on Twitch (**!ttr**, **!w2pnext** and the rest, with the same permissions) for Alt-Stream chat. Turn **Twitch** off there if you don't use it (this also closes its track request rewards).
 4. Choose **Add a reward**, then **Alt-Stream**, pick your reward from the list (it has to be enabled on Alt-Stream to show up), and answer its limits. If the list can't be read, setup asks for the reward's name instead.
 
 Streamer.bot can't turn Alt-Stream rewards on or off, so while requests are off (**!ttr**), Alt-Stream redeems are refunded with a chat message instead. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
@@ -49,8 +49,8 @@ Streamer.bot can't turn Alt-Stream rewards on or off, so while requests are off 
 **Requests do nothing, or are refunded with "The game didn't respond".**<br>
 Run **\*\* W2P Setup** in Streamer.bot: the top of the menu says what's wrong with the connection to Zeepkist. Usually [ZtreamerBot's import](https://github.com/Kilandor/ZtreamerBot/blob/master/Examples/StreamerBot/ZtreamerBot-Dispatcher.sb) is missing, or its client isn't connected in Servers/Clients > WebSocket Clients.
 
-**Setup says "not connected yet", but the game is running.**<br>
-Streamer.bot connected before the W2P import was added. Disconnect and connect **ZtreamerBot** in Servers/Clients > WebSocket Clients once.
+**Setup says "not connected", but the game is running.**<br>
+Streamer.bot may have connected before the W2P import was added, or its list of WebSocket clients was reordered. Disconnect and connect **ZtreamerBot** in Servers/Clients > WebSocket Clients once.
 
 **Every chat reply comes twice.**<br>
 Streamer.bot has two connections to the game. Restart Streamer.bot, or disconnect and connect the **ZtreamerBot** client.

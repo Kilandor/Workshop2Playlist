@@ -307,7 +307,9 @@ public class CPHInline
         return true;
     }
 
-    // The w2p_config key of the Alt-Stream reward with this id or (case aside) this name.
+    // The w2p_config key of the Alt-Stream reward with this id or (case aside) this name. The name
+    // only counts while one of the ids isn't known: once a reward's id is saved, another reward
+    // that takes over its name is a different one.
     private static string AltstreamRewardKey(JObject config, string rewardId, string rewardName)
     {
         string byName = null;
@@ -319,6 +321,7 @@ public class CPHInline
             if (rewardId != "" && (string)reward["rewardId"] == rewardId)
                 return property.Name;
             if (byName == null && rewardName != ""
+                && (rewardId == "" || string.IsNullOrEmpty((string)reward["rewardId"]))
                 && string.Equals(((string)reward["name"] ?? "").Trim(), rewardName.Trim(), StringComparison.OrdinalIgnoreCase))
                 byName = property.Name;
         }
@@ -677,13 +680,29 @@ public class CPHInline
     //
     // Streamer.bot sends by a WebSocket client's position in its list, and has no way to look a
     // client up by name. Its WebSocket client events say the position (wsIdx), so it's taken from
-    // those and kept, also across restarts.
+    // those. It's forgotten when the game disconnects, as the list can be reordered before the next
+    // connection, and a message must never go to another client.
 
     // The ZtreamerBot client connected (its "Websocket Client Open" trigger).
     public bool OnGameConnected()
     {
         RememberGameClient();
         return true;
+    }
+
+    // The ZtreamerBot client disconnected, or failed to connect (its "Websocket Client Close" trigger).
+    public bool OnGameDisconnected()
+    {
+        ForgetGameClient();
+        return true;
+    }
+
+    private void ForgetGameClient()
+    {
+        if (GameClient() < 0)
+            return;
+        CPH.UnsetGlobalVar(GameClientVar, true);
+        CPH.LogInfo("[W2P] The game disconnected.");
     }
 
     // Also called for what the mod sends: the Dispatcher passes its trigger's arguments on.
@@ -696,7 +715,7 @@ public class CPHInline
         CPH.LogInfo("[W2P] The game is on WebSocket client " + client + ".");
     }
 
-    // -1 if the game has never connected.
+    // -1 while the game isn't connected.
     private int GameClient()
     {
         int client;
@@ -722,12 +741,9 @@ public class CPHInline
     {
         if (!CPH.ActionExists(DispatcherAction))
             return "ZtreamerBot's Streamer.bot import is missing: import it from github.com/Kilandor/ZtreamerBot";
-        int client = GameClient();
-        if (GameConnected(client))
-            return null;
-        return client < 0
-            ? "not connected yet: start Zeepkist, or if it's running, disconnect and connect ZtreamerBot in Servers/Clients > WebSocket Clients"
-            : "not connected: start Zeepkist, or if it's running, connect ZtreamerBot in Servers/Clients > WebSocket Clients";
+        return GameConnected(GameClient())
+            ? null
+            : "not connected: start Zeepkist, or if it's running, disconnect and connect ZtreamerBot in Servers/Clients > WebSocket Clients";
     }
 
     // ---------------------------------------------------------------- rewards on / off
@@ -784,6 +800,9 @@ public class CPHInline
     // Streamer.bot start and stream online: requests start off. Failures are only logged.
     public bool OnStartup()
     {
+        // Streamer.bot may have been closed while connected: only keep the position if it still is.
+        if (!GameConnected(GameClient()))
+            ForgetGameClient();
         ApplyPlatforms(LoadConfig());
         SetRequestsOn(false);
         SetRewards(false);
@@ -811,6 +830,26 @@ public class CPHInline
                 failures.Add(RewardTitle(property.Name, (JObject)property.Value) + " (" + problem + ")");
         }
         return failures;
+    }
+
+    // Closes every W2P Twitch reward, for turning Twitch off. Returns one line per reward that may
+    // still be open.
+    private List<string> CloseTwitchRewards(JObject config)
+    {
+        var open = new List<string>();
+        bool pause = (string)config["rewardMethod"] == "pause";
+        foreach (var property in ((JObject)config["rewards"]).Properties())
+        {
+            if (IsAltstreamKey(property.Name))
+                continue;
+            string problem = SetRewardState(property.Name, false, pause);
+            // Deleted on Twitch. Only trusted when Streamer.bot does see other rewards, so a lost
+            // Twitch connection doesn't count as deleted.
+            if (problem == null || (problem == RewardNotFound && CPH.TwitchGetRewards().Count > 0))
+                continue;
+            open.Add(RewardTitle(property.Name, (JObject)property.Value) + " (" + problem + ")");
+        }
+        return open;
     }
 
     private void ReportRewardFailures(List<string> failures, bool on)
@@ -1179,6 +1218,9 @@ public class CPHInline
                     break;
                 }
                 string key = AltstreamKeyPrefix + name.ToLowerInvariant();
+                // Taken by a reward that had this name before it was renamed on Alt-Stream.
+                if (RewardConfig(config, key) != null)
+                    key += ":" + id;
                 var added = new JObject { ["name"] = name };
                 if (id != "")
                     added["rewardId"] = id;
@@ -1202,9 +1244,28 @@ public class CPHInline
                     state["notice"] = "The Alt-Stream integration isn't installed (no \"" + AltstreamApi + "\" action), so Alt-Stream stays off.";
                     break;
                 }
+                if (!on && platform == Twitch)
+                {
+                    // Nothing handles Twitch redeems once it's off, so its rewards are closed first.
+                    // One that can't be closed keeps Twitch on, unless the streamer asks again.
+                    bool anyway = (bool?)state["twitchOffAnyway"] == true;
+                    state.Remove("twitchOffAnyway");
+                    List<string> open = CloseTwitchRewards(config);
+                    if (open.Count > 0 && !anyway)
+                    {
+                        state["twitchOffAnyway"] = true;
+                        state["notice"] = "Twitch is still on, because these rewards couldn't be closed: " + string.Join("; ", open)
+                                          + ". Turn them off on Twitch, then type 1 again. Typing 1 again turns Twitch off here "
+                                          + "either way, and redeems of a reward that's still open won't be added or refunded.";
+                        break;
+                    }
+                    state["notice"] = "Twitch is off" + (open.Count > 0 ? "." : ", and its track request rewards are closed.");
+                }
                 config["platforms"][platform] = on;
                 SaveConfig(config);
                 ApplyPlatforms(config);
+                if (on && platform == Twitch)
+                    state["notice"] = "Twitch is on. Use !ttr to open its track request rewards.";
                 if (on && platform == Altstream)
                     state["notice"] = "Alt-Stream is on, with its chat commands. Add your Alt-Stream reward with 1 in the menu.";
                 break;
@@ -1719,11 +1780,25 @@ public class CPHInline
         }
     }
 
-    // Fulfils (or refunds) an Alt-Stream redemption. True if the Alt-Stream integration ran it.
+    // Fulfils (or refunds) an Alt-Stream redemption. True only if the integration says it worked:
+    // the call itself also succeeds when Alt-Stream refused or couldn't be reached.
     private bool AltstreamRedemption(string redemptionId, bool fulfil)
     {
-        return AltstreamCall(fulfil ? "RewardFulfill" : "RewardRefund",
-            new Dictionary<string, object> { { "RedemptionId", redemptionId } });
+        string method = fulfil ? "RewardFulfill" : "RewardRefund";
+        // Held until the answer is read, so another call can't change it in between.
+        lock (AltstreamLock)
+        {
+            object success;
+            bool confirmed = false;
+            // "Success" is cleared first, so an earlier call's answer isn't taken for this one's.
+            if (AltstreamCall(method, new Dictionary<string, object> { { "RedemptionId", redemptionId }, { "Success", "" } })
+                && CPH.TryGetArg("Success", out success))
+                bool.TryParse(Convert.ToString(success, CultureInfo.InvariantCulture), out confirmed);
+            if (!confirmed)
+                CPH.LogWarn("[W2P] Alt-Stream didn't confirm " + method + " for redemption " + redemptionId
+                            + "; check it in the Alt-Stream redemption queue");
+            return confirmed;
+        }
     }
 
     private static readonly object AltstreamLock = new object();
