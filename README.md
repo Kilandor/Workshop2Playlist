@@ -43,7 +43,7 @@ Alt-Stream redeems work through the [Alt-Stream Streamer.bot integration](https:
 3. Run **\*\* W2P Setup** again, choose **Platforms** and turn **Alt-Stream** on. This also turns on the same chat commands as on Twitch (**!ttr**, **!w2pnext** and the rest, with the same permissions) for Alt-Stream chat. Turn **Twitch** off there if you don't use it (this also closes its track request rewards).
 4. Choose **Add a reward**, then **Alt-Stream**, pick your reward from the list (it has to be enabled on Alt-Stream to show up), and answer its limits. If the list can't be read, setup asks for the reward's name instead.
 
-Streamer.bot can't turn Alt-Stream rewards on or off, so while requests are off (**!ttr**), Alt-Stream redeems are refunded with a chat message instead. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
+Alt-Stream rewards can't be paused or disabled by W2P. While requests are off (**!ttr**), Alt-Stream redeems are refunded automatically, with a chat message. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
 
 ## FAQ
 **Requests do nothing, or are refunded with "The game didn't respond".**<br>
