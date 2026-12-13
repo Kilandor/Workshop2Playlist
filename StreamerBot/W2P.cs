@@ -188,6 +188,9 @@ public class CPHInline
         return true;
     }
 
+    // The last Alt-Stream reward redeemed that isn't set up; setup offers its name when adding one.
+    private static string unmatchedAltstreamReward = "";
+
     // Alt-Stream "Redemption Received" (any reward; only W2P rewards are handled). Alt-Stream
     // can't pick the reward on the trigger, so the reward is found here by its name or id.
     public bool OnAltstreamRedeem()
@@ -197,7 +200,12 @@ public class CPHInline
         string redemptionId = Arg("RedemptionId");
         string key = AltstreamRewardKey(config, rewardId, Arg("RewardName"));
         if (key == null)
+        {
+            unmatchedAltstreamReward = Arg("RewardName").Trim();
+            CPH.LogInfo("[W2P] Ignored an Alt-Stream redeem of \"" + unmatchedAltstreamReward
+                        + "\": that reward isn't set up for track requests. To use it, run ** W2P Setup and choose Add a reward.");
             return true;
+        }
         JObject reward = RewardConfig(config, key);
         // Learn the reward's id, so it's still found after a rename on Alt-Stream.
         if (rewardId != "" && (string)reward["rewardId"] != rewardId)
@@ -211,6 +219,7 @@ public class CPHInline
         if ((bool?)config["requestsOn"] == false)
         {
             bool refunded = redemptionId != "" && AltstreamRedemption(redemptionId, false);
+            CPH.LogInfo("[W2P] Refused an Alt-Stream redeem: track requests are off. Refunded: " + refunded);
             if (user != "")
                 Say("offline", new Dictionary<string, string>
                 {
@@ -894,6 +903,7 @@ public class CPHInline
                          + "named on Alt-Stream. Turn on its user input there, so viewers can type a link or name.\n\n"
                          + "Alt-Stream rewards can't be turned on or off from Streamer.bot: while requests are off, "
                          + "their redeems are refunded.\n\nType 0 to go back.";
+                answer = unmatchedAltstreamReward;
                 break;
             case "platforms":
             {
