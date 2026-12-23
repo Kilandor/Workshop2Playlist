@@ -839,12 +839,9 @@ public class CPHInline
         if (!PlatformOn(config, Twitch))
             return failures;
         bool pause = (string)config["rewardMethod"] == "pause";
-        // A reward setup is still asking the limits for stays closed until they're all answered.
-        JObject setup = SetupState();
-        string configuring = on && (bool?)setup["matchWhenDone"] == true ? (string)setup["rewardId"] : null;
         foreach (var property in ((JObject)config["rewards"]).Properties())
         {
-            if (property.Name == configuring || IsAltstreamKey(property.Name))
+            if (IsAltstreamKey(property.Name))
                 continue;
             string problem = SetRewardState(property.Name, on, pause);
             if (problem != null)
@@ -951,7 +948,9 @@ public class CPHInline
     // Where setup is up to is kept in a non-persisted global between runs.
     //
     // Every answer is saved as soon as it is given, so cancelling keeps the earlier answers and
-    // drops only the question being cancelled. A run that SetupAnswer didn't start (the test
+    // drops only the question being cancelled. The exception is a new reward: it's added to the
+    // config only once all its settings are answered, so leaving setup before that (0, Cancel, the
+    // timeout or closing Streamer.bot) doesn't add it, and nothing turns it on later. A run that SetupAnswer didn't start (the test
     // trigger) always opens at the menu, so a cancel that stopped the action can't leave the next
     // setup halfway through.
 
@@ -1013,7 +1012,7 @@ public class CPHInline
             case "settings":
             {
                 string rewardId = (string)state["rewardId"];
-                JObject reward = RewardConfig(config, rewardId) ?? new JObject();
+                JObject reward = SetupReward(config, state) ?? new JObject();
                 title = "W2P setup: " + RewardTitle(rewardId, reward);
                 string current = SettingsSummary(reward);
                 prompt = "Settings for this reward:" + (current == "" ? " all default" : current) + "\n\n"
@@ -1026,7 +1025,7 @@ public class CPHInline
             case "setting":
             {
                 string rewardId = (string)state["rewardId"];
-                JObject reward = RewardConfig(config, rewardId) ?? new JObject();
+                JObject reward = SetupReward(config, state) ?? new JObject();
                 RewardSetting setting = RewardSettings[(int)state["setting"]];
                 title = "W2P setup: " + RewardTitle(rewardId, reward);
                 string choices = setting.Kind == "bool" ? "yes / no"
@@ -1165,9 +1164,17 @@ public class CPHInline
 
         // Streamer.bot's input dialog treats an empty answer like Cancel, so "0" is the way back.
         // From a list or a setting it returns to the menu without changing anything. A new reward
-        // whose settings weren't finished stays closed.
+        // whose settings weren't finished isn't added and stays closed.
         if (input == "0" && step != "menu")
         {
+            var dropped = state["newReward"] as JObject;
+            if (dropped != null)
+            {
+                string left = RewardTitle((string)state["rewardId"], dropped) + " wasn't added, because its settings weren't finished.";
+                string problem = (string)state["notice"];
+                state["notice"] = string.IsNullOrEmpty(problem) ? left : left + " " + problem;
+                state.Remove("newReward");
+            }
             state["step"] = "menu";
             SaveSetupState(state);
             CPH.SetGlobalVar(SetupContinueVar, true, false);
@@ -1259,11 +1266,14 @@ public class CPHInline
                 var added = new JObject { ["name"] = name };
                 if (id != "")
                     added["rewardId"] = id;
-                ((JObject)config["rewards"])[key] = added;
-                SaveConfig(config);
                 state["rewardId"] = key;
-                next = RewardSettings.Length > 0 ? "settings" : "menu";
-                state["notice"] = "Added " + RewardTitle(key, RewardConfig(config, key)) + ".";
+                state["newReward"] = added;
+                next = "settings";
+                if (RewardSettings.Length == 0)
+                {
+                    FinishReward(config, state);
+                    next = "menu";
+                }
                 break;
             }
             case "platforms":
@@ -1358,24 +1368,22 @@ public class CPHInline
                 if (step == "add")
                 {
                     // Keep the new reward closed while its settings are asked, so nobody redeems it
-                    // without its limits; it opens (if requests are on) once they're answered.
+                    // before it's added; it opens (if requests are on) once they're answered.
                     bool pause = (string)config["rewardMethod"] == "pause";
-                    rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
-                    SaveConfig(config);
+                    var added = new JObject { ["name"] = LiveRewardTitle(rewardId) };
+                    state["newReward"] = added;
                     string problem = SetRewardState(rewardId, false, pause);
                     if (problem != null)
-                        state["notice"] = "Added " + RewardTitle(rewardId, RewardConfig(config, rewardId)) + ", but couldn't turn it "
-                                          + (pause ? "paused" : "off") + " while setting it up (" + problem + ").";
+                        state["notice"] = "Couldn't " + (pause ? "pause" : "disable") + " " + RewardTitle(rewardId, added)
+                                          + " on Twitch while setting it up (" + problem + ").";
                     if (next == "menu")
-                        MatchOtherRewards(config, rewardId, state);
-                    else
-                        state["matchWhenDone"] = true;
+                        FinishReward(config, state);
                 }
                 break;
             }
             case "settings":
             {
-                JObject reward = RewardConfig(config, (string)state["rewardId"]);
+                JObject reward = SetupReward(config, state);
                 if (reward == null)
                     break;
                 if (input == "2")
@@ -1391,13 +1399,12 @@ public class CPHInline
                 }
                 foreach (RewardSetting setting in RewardSettings)
                     reward.Remove(setting.Key);
-                SaveConfig(config);
-                FinishNewReward(config, state);
+                FinishReward(config, state);
                 break;
             }
             case "setting":
             {
-                JObject reward = RewardConfig(config, (string)state["rewardId"]);
+                JObject reward = SetupReward(config, state);
                 int index = (int)state["setting"];
                 if (reward != null)
                 {
@@ -1412,7 +1419,8 @@ public class CPHInline
                         reward.Remove(setting.Key);
                     else
                         reward[setting.Key] = value;
-                    SaveConfig(config);
+                    if (state["newReward"] == null)
+                        SaveConfig(config);
                 }
                 if (reward != null && index + 1 < RewardSettings.Length)
                 {
@@ -1420,7 +1428,7 @@ public class CPHInline
                     next = "setting";
                 }
                 else if (reward != null)
-                    FinishNewReward(config, state);
+                    FinishReward(config, state);
                 break;
             }
             case "button":
@@ -1436,13 +1444,30 @@ public class CPHInline
         return true;
     }
 
-    // Opens a reward that was kept closed while its settings were asked (see "add").
-    private void FinishNewReward(JObject config, JObject state)
+    // The reward setup is asking about: a new one that isn't in the config yet, or a saved one.
+    private static JObject SetupReward(JObject config, JObject state)
     {
-        if ((bool?)state["matchWhenDone"] != true)
+        return state["newReward"] as JObject ?? RewardConfig(config, (string)state["rewardId"]);
+    }
+
+    // Saves a reward whose settings are all answered. A new one is added to the config here, and
+    // only then turned on (if requests are on).
+    private void FinishReward(JObject config, JObject state)
+    {
+        string rewardId = (string)state["rewardId"];
+        var added = state["newReward"] as JObject;
+        if (added != null)
+        {
+            state.Remove("newReward");
+            ((JObject)config["rewards"])[rewardId] = added;
+        }
+        SaveConfig(config);
+        if (added == null)
             return;
-        state.Remove("matchWhenDone");
-        MatchOtherRewards(config, (string)state["rewardId"], state);
+        string problem = (string)state["notice"];
+        state["notice"] = "Added " + RewardTitle(rewardId, added) + "." + (string.IsNullOrEmpty(problem) ? "" : " " + problem);
+        if (!IsAltstreamKey(rewardId))
+            MatchOtherRewards(config, rewardId, state);
     }
 
     // A newly added reward, once its settings are saved: on if requests are on (any other W2P
@@ -1476,11 +1501,11 @@ public class CPHInline
         try
         {
             var state = JObject.Parse(json);
-            // A setup left open for a long time starts over at the menu. RoundtripKind keeps the
-            // saved time in UTC; a plain parse would shift it to local time.
-            DateTime started;
-            if (!DateTime.TryParse((string)state["time"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out started)
-                || DateTime.UtcNow - started.ToUniversalTime() > TimeSpan.FromMinutes(15))
+            // A setup left open for a long time starts over at the menu. JObject.Parse has already
+            // turned the time into a DateTime in UTC; reading it as text would lose that it's UTC.
+            JToken time = state["time"];
+            if (time == null || time.Type != JTokenType.Date
+                || DateTime.UtcNow - ((DateTime)time).ToUniversalTime() > TimeSpan.FromMinutes(15))
                 return new JObject { ["step"] = "expired" };
             return state;
         }
