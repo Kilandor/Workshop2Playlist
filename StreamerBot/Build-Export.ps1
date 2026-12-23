@@ -5,7 +5,7 @@
 .DESCRIPTION
     Workshop2Playlist.sb.json is the export in readable form. Each "byteCode" value of the form
     "@@<file>@@" is replaced with that C# file from this folder, base64 encoded as Streamer.bot
-    stores it. The result is gzip compressed, prefixed with "SBAE" and base64 encoded, which is
+    stores it, and "{modVersion}" with the mod's version from the csproj. The result is gzip compressed, prefixed with "SBAE" and base64 encoded, which is
     the format Streamer.bot's Import accepts.
 
     Use -Decode to turn an .sb file back into readable JSON.
@@ -53,6 +53,10 @@ $json = [regex]::Replace($json, '"@@([^"@]+)@@"', {
     $code = [System.IO.File]::ReadAllText($path, $utf8) -replace "`r`n", "`n"
     '"' + [Convert]::ToBase64String($utf8.GetBytes($code)) + '"'
 })
+[xml]$project = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\Workshop2Playlist.csproj'), $utf8)
+$version = "$($project.Project.PropertyGroup.Version)".Trim()
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "No usable <Version> in Workshop2Playlist.csproj: '$version'" }
+$json = $json.Replace('{modVersion}', $version)
 if ($json -match '"@@') { throw 'A code placeholder was not replaced.' }
 
 $compressed = New-Object System.IO.MemoryStream

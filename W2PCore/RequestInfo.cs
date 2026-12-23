@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 
@@ -120,15 +121,22 @@ public class RequestInfo
         @"https?://(?:www\.)?steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/[^\s#]*?[?&]id=(\d+)",
         RegexOptions.IgnoreCase);
 
+    // zeepki.st workshop pages (single uploads and packs): the number is the Steam Workshop id.
+    private static readonly Regex ZeepkistWorkshopLink = new Regex(
+        @"https?://(?:www\.)?zeepki\.st/workshop/(\d{1,20})(?![0-9a-z])",
+        RegexOptions.IgnoreCase);
+
     /// <summary>
-    /// Finds a Steam Workshop link anywhere in what the viewer typed and returns it in the
-    /// standard form, or null if there is none.
+    /// Finds a Steam Workshop link, or a zeepki.st link to a workshop item, anywhere in what the
+    /// viewer typed and returns it as a standard Steam link, or null if there is none.
     /// </summary>
     public static string FindWorkshopUrl(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
             return null;
         Match match = SteamWorkshopLink.Match(text);
+        if (!match.Success)
+            match = ZeepkistWorkshopLink.Match(text);
         return match.Success
             ? $"https://steamcommunity.com/sharedfiles/filedetails/?id={match.Groups[1].Value}"
             : null;
@@ -149,6 +157,21 @@ public class RequestInfo
             return null;
         Match match = ZeepkistLevelLink.Match(text);
         return match.Success ? match.Groups[1].Value.ToUpperInvariant() : null;
+    }
+
+    /// <summary>
+    /// True if the text has links to more than one item. The same item twice counts once, also as
+    /// a Steam link and a zeepki.st workshop link.
+    /// </summary>
+    public static bool HasSeveralLinks(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        var targets = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+        foreach (Regex link in new[] { SteamWorkshopLink, ZeepkistWorkshopLink, ZeepkistLevelLink })
+            foreach (Match match in link.Matches(text))
+                targets.Add((link == ZeepkistLevelLink ? "level " : "workshop ") + match.Groups[1].Value);
+        return targets.Count > 1;
     }
 
     public static string LevelUrl(string levelHash) => "https://zeepki.st/level/" + levelHash;

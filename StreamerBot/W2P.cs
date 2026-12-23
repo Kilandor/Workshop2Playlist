@@ -85,7 +85,10 @@ public class CPHInline
     private const string AltstreamRewardSource = "altstreamReward";
     private const string AltstreamCommandSource = "altstreamCommand";
 
-    // Chat replies, keyed by the reason codes the mod sends. {refund} becomes
+    // Chat replies. The mod (1.6.1 or newer) sends its reply to a request ready to post, so new or
+    // changed wording goes in the mod (W2PCore/ChatReplies.cs), not here. These are for messages
+    // the mod isn't part of, and for replies to requests with an older mod. Either way, custom text
+    // in w2p_config's "messages" wins. Keyed by the reason codes the mod sends. {refund} becomes
     // " You have been refunded." when a channel point redeem was refunded. {query} is what the
     // viewer searched for (cut short) and {searched} is that in quotes, or "that track" for a link.
     private static readonly Dictionary<string, string> DefaultMessages = new Dictionary<string, string>
@@ -124,8 +127,8 @@ public class CPHInline
         new RewardSetting
         {
             Key = "allowPacks",
-            Question = "Allow Steam links to packs? With no, this reward only takes single tracks "
-                       + "(a track from a pack can still be requested by its zeepki.st link or by name).",
+            Question = "Allow links to packs? With no, this reward only takes single tracks "
+                       + "(a track from a pack can still be requested by its zeepki.st level link or by name).",
             Kind = "bool"
         },
         new RewardSetting
@@ -586,10 +589,11 @@ public class CPHInline
                 refunded = CPH.TwitchRedemptionCancel(rewardId, redemptionId);
         }
 
+        string chatReply = Arg("chatReply");
         string reason = added ? "added" : FirstNonEmpty(Arg("reason"), "error");
         int count = ArgInt("count", 1);
         string key = added && count > 1 ? "addedPack" : reason;
-        if (!added && !DefaultMessages.ContainsKey(key))
+        if (!added && chatReply == "" && !DefaultMessages.ContainsKey(key))
             key = "error";
 
         // What the viewer asked for: a workshop id or a zeepki.st level id. Older mods only
@@ -613,7 +617,7 @@ public class CPHInline
                 { "authorTime", Arg("authorTimeText") },
                 { "maxAuthorTime", Arg("maxAuthorTimeText") },
                 { "refund", refunded ? " You have been refunded." : "" },
-            }, platform);
+            }, platform, chatReply != "" && refunded ? chatReply + " You have been refunded." : chatReply);
         }
 
         CPH.TriggerCodeEvent(added ? "w2p_request_added" : "w2p_request_refused", new Dictionary<string, object>
@@ -835,12 +839,9 @@ public class CPHInline
         if (!PlatformOn(config, Twitch))
             return failures;
         bool pause = (string)config["rewardMethod"] == "pause";
-        // A reward setup is still asking the limits for stays closed until they're all answered.
-        JObject setup = SetupState();
-        string configuring = on && (bool?)setup["matchWhenDone"] == true ? (string)setup["rewardId"] : null;
         foreach (var property in ((JObject)config["rewards"]).Properties())
         {
-            if (property.Name == configuring || IsAltstreamKey(property.Name))
+            if (IsAltstreamKey(property.Name))
                 continue;
             string problem = SetRewardState(property.Name, on, pause);
             if (problem != null)
@@ -947,7 +948,9 @@ public class CPHInline
     // Where setup is up to is kept in a non-persisted global between runs.
     //
     // Every answer is saved as soon as it is given, so cancelling keeps the earlier answers and
-    // drops only the question being cancelled. A run that SetupAnswer didn't start (the test
+    // drops only the question being cancelled. The exception is a new reward: it's added to the
+    // config only once all its settings are answered, so leaving setup before that (0, Cancel, the
+    // timeout or closing Streamer.bot) doesn't add it, and nothing turns it on later. A run that SetupAnswer didn't start (the test
     // trigger) always opens at the menu, so a cancel that stopped the action can't leave the next
     // setup halfway through.
 
@@ -1006,10 +1009,23 @@ public class CPHInline
                 prompt = lines.ToString();
                 break;
             }
+            case "settings":
+            {
+                string rewardId = (string)state["rewardId"];
+                JObject reward = SetupReward(config, state) ?? new JObject();
+                title = "W2P setup: " + RewardTitle(rewardId, reward);
+                string current = SettingsSummary(reward);
+                prompt = "Settings for this reward:" + (current == "" ? " all default" : current) + "\n\n"
+                         + "1. Default all (use the mod's settings)\n"
+                         + "2. Choose each setting\n\nType 0 to go back without changing them.";
+                // Pressing OK on a reward that has its own settings shouldn't clear them.
+                answer = current == "" ? "1" : "2";
+                break;
+            }
             case "setting":
             {
                 string rewardId = (string)state["rewardId"];
-                JObject reward = RewardConfig(config, rewardId) ?? new JObject();
+                JObject reward = SetupReward(config, state) ?? new JObject();
                 RewardSetting setting = RewardSettings[(int)state["setting"]];
                 title = "W2P setup: " + RewardTitle(rewardId, reward);
                 string choices = setting.Kind == "bool" ? "yes / no"
@@ -1147,9 +1163,18 @@ public class CPHInline
         }
 
         // Streamer.bot's input dialog treats an empty answer like Cancel, so "0" is the way back.
-        // From a list or a setting it returns to the menu without changing anything.
+        // From a list or a setting it returns to the menu without changing anything. A new reward
+        // whose settings weren't finished isn't added and stays closed.
         if (input == "0" && step != "menu")
         {
+            var dropped = state["newReward"] as JObject;
+            if (dropped != null)
+            {
+                string left = RewardTitle((string)state["rewardId"], dropped) + " wasn't added, because its settings weren't finished.";
+                string problem = (string)state["notice"];
+                state["notice"] = string.IsNullOrEmpty(problem) ? left : left + " " + problem;
+                state.Remove("newReward");
+            }
             state["step"] = "menu";
             SaveSetupState(state);
             CPH.SetGlobalVar(SetupContinueVar, true, false);
@@ -1241,12 +1266,14 @@ public class CPHInline
                 var added = new JObject { ["name"] = name };
                 if (id != "")
                     added["rewardId"] = id;
-                ((JObject)config["rewards"])[key] = added;
-                SaveConfig(config);
                 state["rewardId"] = key;
-                state["setting"] = 0;
-                next = RewardSettings.Length > 0 ? "setting" : "menu";
-                state["notice"] = "Added " + RewardTitle(key, RewardConfig(config, key)) + ".";
+                state["newReward"] = added;
+                next = "settings";
+                if (RewardSettings.Length == 0)
+                {
+                    FinishReward(config, state);
+                    next = "menu";
+                }
                 break;
             }
             case "platforms":
@@ -1337,29 +1364,47 @@ public class CPHInline
                     break;
                 }
                 state["rewardId"] = rewardId;
-                state["setting"] = 0;
-                next = RewardSettings.Length > 0 ? "setting" : "menu";
+                next = RewardSettings.Length > 0 ? "settings" : "menu";
                 if (step == "add")
                 {
                     // Keep the new reward closed while its settings are asked, so nobody redeems it
-                    // without its limits; it opens (if requests are on) once they're answered.
+                    // before it's added; it opens (if requests are on) once they're answered.
                     bool pause = (string)config["rewardMethod"] == "pause";
-                    rewards[rewardId] = new JObject { ["name"] = LiveRewardTitle(rewardId) };
-                    SaveConfig(config);
+                    var added = new JObject { ["name"] = LiveRewardTitle(rewardId) };
+                    state["newReward"] = added;
                     string problem = SetRewardState(rewardId, false, pause);
                     if (problem != null)
-                        state["notice"] = "Added " + RewardTitle(rewardId, RewardConfig(config, rewardId)) + ", but couldn't turn it "
-                                          + (pause ? "paused" : "off") + " while setting it up (" + problem + ").";
+                        state["notice"] = "Couldn't " + (pause ? "pause" : "disable") + " " + RewardTitle(rewardId, added)
+                                          + " on Twitch while setting it up (" + problem + ").";
                     if (next == "menu")
-                        MatchOtherRewards(config, rewardId, state);
-                    else
-                        state["matchWhenDone"] = true;
+                        FinishReward(config, state);
                 }
+                break;
+            }
+            case "settings":
+            {
+                JObject reward = SetupReward(config, state);
+                if (reward == null)
+                    break;
+                if (input == "2")
+                {
+                    state["setting"] = 0;
+                    next = "setting";
+                    break;
+                }
+                if (input != "1" && !IsDefault(input))
+                {
+                    next = "settings"; // not understood: ask again
+                    break;
+                }
+                foreach (RewardSetting setting in RewardSettings)
+                    reward.Remove(setting.Key);
+                FinishReward(config, state);
                 break;
             }
             case "setting":
             {
-                JObject reward = RewardConfig(config, (string)state["rewardId"]);
+                JObject reward = SetupReward(config, state);
                 int index = (int)state["setting"];
                 if (reward != null)
                 {
@@ -1374,18 +1419,16 @@ public class CPHInline
                         reward.Remove(setting.Key);
                     else
                         reward[setting.Key] = value;
-                    SaveConfig(config);
+                    if (state["newReward"] == null)
+                        SaveConfig(config);
                 }
                 if (reward != null && index + 1 < RewardSettings.Length)
                 {
                     state["setting"] = index + 1;
                     next = "setting";
                 }
-                else if (reward != null && (bool?)state["matchWhenDone"] == true)
-                {
-                    state.Remove("matchWhenDone");
-                    MatchOtherRewards(config, (string)state["rewardId"], state);
-                }
+                else if (reward != null)
+                    FinishReward(config, state);
                 break;
             }
             case "button":
@@ -1399,6 +1442,32 @@ public class CPHInline
         CPH.SetGlobalVar(SetupContinueVar, true, false);
         CPH.RunAction(SetupAction, false);
         return true;
+    }
+
+    // The reward setup is asking about: a new one that isn't in the config yet, or a saved one.
+    private static JObject SetupReward(JObject config, JObject state)
+    {
+        return state["newReward"] as JObject ?? RewardConfig(config, (string)state["rewardId"]);
+    }
+
+    // Saves a reward whose settings are all answered. A new one is added to the config here, and
+    // only then turned on (if requests are on).
+    private void FinishReward(JObject config, JObject state)
+    {
+        string rewardId = (string)state["rewardId"];
+        var added = state["newReward"] as JObject;
+        if (added != null)
+        {
+            state.Remove("newReward");
+            ((JObject)config["rewards"])[rewardId] = added;
+        }
+        SaveConfig(config);
+        if (added == null)
+            return;
+        string problem = (string)state["notice"];
+        state["notice"] = "Added " + RewardTitle(rewardId, added) + "." + (string.IsNullOrEmpty(problem) ? "" : " " + problem);
+        if (!IsAltstreamKey(rewardId))
+            MatchOtherRewards(config, rewardId, state);
     }
 
     // A newly added reward, once its settings are saved: on if requests are on (any other W2P
@@ -1432,11 +1501,11 @@ public class CPHInline
         try
         {
             var state = JObject.Parse(json);
-            // A setup left open for a long time starts over at the menu. RoundtripKind keeps the
-            // saved time in UTC; a plain parse would shift it to local time.
-            DateTime started;
-            if (!DateTime.TryParse((string)state["time"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out started)
-                || DateTime.UtcNow - started.ToUniversalTime() > TimeSpan.FromMinutes(15))
+            // A setup left open for a long time starts over at the menu. JObject.Parse has already
+            // turned the time into a DateTime in UTC; reading it as text would lose that it's UTC.
+            JToken time = state["time"];
+            if (time == null || time.Type != JTokenType.Date
+                || DateTime.UtcNow - ((DateTime)time).ToUniversalTime() > TimeSpan.FromMinutes(15))
                 return new JObject { ["step"] = "expired" };
             return state;
         }
@@ -1667,14 +1736,18 @@ public class CPHInline
     }
 
     // Sends a chat message to one platform's chat, or with platform null (an announcement) to
-    // every platform that's turned on.
-    private void Say(string key, Dictionary<string, string> values, string platform = null)
+    // every platform that's turned on. A finished text (the mod's reply) is posted as it is, unless
+    // the streamer has their own wording for this message.
+    private void Say(string key, Dictionary<string, string> values, string platform = null, string finished = "")
     {
         JObject config = LoadConfig();
         string text = (string)config["messages"][key];
-        if (string.IsNullOrEmpty(text) && !DefaultMessages.TryGetValue(key, out text))
+        bool useFinished = string.IsNullOrEmpty(text) && finished != "";
+        if (useFinished)
+            text = finished;
+        else if (string.IsNullOrEmpty(text) && !DefaultMessages.TryGetValue(key, out text))
             return;
-        if (values != null)
+        if (values != null && !useFinished)
             foreach (var pair in values)
                 text = text.Replace("{" + pair.Key + "}", pair.Value);
         if (platform == null || platform == Twitch)
