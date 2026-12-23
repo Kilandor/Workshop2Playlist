@@ -122,6 +122,8 @@ public partial class W2PCore
         // track, picked out of whichever workshop item holds it by the backend). A v2
         // request is what the viewer typed, so it needs a real link; v1 and local callers pass a
         // URL that was already picked out, so it's used as given if it isn't in a known form.
+        // Links to several items are refused below rather than picking one of them.
+        bool severalLinks = RequestInfo.HasSeveralLinks(workshopUrl);
         string foundUrl = RequestInfo.FindWorkshopUrl(workshopUrl);
         string levelHash = foundUrl == null ? RequestInfo.FindLevelHash(workshopUrl) : null;
         if (levelHash != null)
@@ -135,7 +137,9 @@ public partial class W2PCore
         if (levelHash == null && searchText == null && (foundUrl != null || request.Version < 2) && Uri.TryCreate(workshopUrl, UriKind.Absolute, out Uri uri))
             requestWorkshopId = HttpUtility.ParseQueryString(uri.Query)["id"];
 
-        var argsObj = statusArgs(request, requestWorkshopId, levelHash);
+        var argsObj = severalLinks
+            ? statusArgs(request, null, null)
+            : statusArgs(request, requestWorkshopId, levelHash);
         if (searchText != null)
         {
             argsObj["idType"] = "search";
@@ -163,6 +167,15 @@ public partial class W2PCore
         }
         if (rejectIfLeftLobby())
             return false;
+
+        if (severalLinks)
+        {
+            Utilities.Log($"{user} sent more than one link in a request; refused", Utilities.LogLevel.Info);
+            refusalMessenger(request, "Send only one link per request.", Plugin.Instance.messengerDuration.Value, Utilities.LogLevel.Warning);
+            argsObj["reason"] = "multipleLinks";
+            sendRedemptionFailure();
+            return false;
+        }
 
         // A request without a link is invalid whatever the user's limit, so check it first.
         if (string.IsNullOrEmpty(requestWorkshopId) && levelHash == null && searchText == null)

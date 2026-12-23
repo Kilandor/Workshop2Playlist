@@ -99,6 +99,7 @@ public class CPHInline
         { "noResponse", "@{user} The game didn't respond, so your request wasn't added.{refund}" },
         { "invalid", "@{user} Send a Steam Workshop or zeepki.st link, or a track name (add \"by <author>\" to narrow it down).{refund}" },
         { "linkOnly", "@{user} Send a Steam Workshop or zeepki.st link.{refund}" },
+        { "multipleLinks", "@{user} Send only one link per request.{refund}" },
         { "tooShort", "@{user} {searched} is too short to search for. Use at least 3 characters of a track name, or a link.{refund}" },
         { "notFound", "@{user} Couldn't find {searched}{id}.{refund}" },
         { "ambiguous", "@{user} {matches} tracks match {searched}, e.g. {examples}. Please be more specific: add \"by <author>\" or use a zeepki.st link.{refund}" },

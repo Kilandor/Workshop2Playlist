@@ -216,6 +216,7 @@ Reasons:
 | `lobby` | The host left the lobby before the request was added. |
 | `invalid` | No link was found and the text can't be searched. |
 | `linkOnly` | No link was found, and search is turned off. |
+| `multipleLinks` | The request has links to more than one item. |
 | `tooShort` | The search is under 3 characters. |
 | `notFound` | No track matched the link or search. |
 | `ambiguous` | The search matched several tracks. |

@@ -366,6 +366,19 @@ internal static class SelfTest
             $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
         await ClearRequests();
 
+        // More than one link in a request is refused, whichever kinds they are. The same item twice is one.
+        foreach (string links in new[] { SingleUrl + " " + Single2Url, ZeepkistPackUrl + " " + LevelSingleUrl, SingleUrl + " " + ZeepkistPackUrl })
+        {
+            await AddRequest(links);
+            Check("several links: refused", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "multipleLinks",
+                $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
+            await ClearRequests();
+        }
+        await AddRequest(SingleUrl + " " + ZeepkistSingleUrl);
+        Check("several links: the same item twice is accepted", core.debugRequests.Count == 1 && single1.Contains(core.debugRequests[0].uid),
+            $"queue={core.debugRequests.Count}");
+        await ClearRequests();
+
         // Search
         await AddRequest(SearchOne);
         Check("search: one match added", core.debugRequests.Count == 1 && single1.Contains(core.debugRequests[0].uid),
