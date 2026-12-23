@@ -120,15 +120,22 @@ public class RequestInfo
         @"https?://(?:www\.)?steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/[^\s#]*?[?&]id=(\d+)",
         RegexOptions.IgnoreCase);
 
+    // zeepki.st workshop pages (single uploads and packs): the number is the Steam Workshop id.
+    private static readonly Regex ZeepkistWorkshopLink = new Regex(
+        @"https?://(?:www\.)?zeepki\.st/workshop/(\d{1,20})(?![0-9a-z])",
+        RegexOptions.IgnoreCase);
+
     /// <summary>
-    /// Finds a Steam Workshop link anywhere in what the viewer typed and returns it in the
-    /// standard form, or null if there is none.
+    /// Finds a Steam Workshop link, or a zeepki.st link to a workshop item, anywhere in what the
+    /// viewer typed and returns it as a standard Steam link, or null if there is none.
     /// </summary>
     public static string FindWorkshopUrl(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
             return null;
         Match match = SteamWorkshopLink.Match(text);
+        if (!match.Success)
+            match = ZeepkistWorkshopLink.Match(text);
         return match.Success
             ? $"https://steamcommunity.com/sharedfiles/filedetails/?id={match.Groups[1].Value}"
             : null;

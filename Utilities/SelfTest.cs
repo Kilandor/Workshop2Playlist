@@ -26,6 +26,9 @@ internal static class SelfTest
     // upload should be picked) and Test_Level1 (one track of PackUrl).
     private const string LevelSingleUrl = "https://zeepki.st/level/D214F3338CD848BC58678EBE7E99AD6C";
     private const string LevelPackTrackUrl = "https://zeepki.st/level/CE560AE5E7FE499458EEF4605B2D3A83";
+    // zeepki.st workshop links to the same items as SingleUrl and PackUrl.
+    private const string ZeepkistSingleUrl = "https://zeepki.st/workshop/3482235814";
+    private const string ZeepkistPackUrl = "https://zeepki.st/workshop/3408894557";
     // Searches: one match (Black Hole Sun), several (100 and 200 Follower - Collab), none.
     private const string SearchOne = "black hole sun";
     private const string SearchSeveral = "collab by kilandor";
@@ -346,6 +349,21 @@ internal static class SelfTest
         await AddRequest(LevelPackTrackUrl);
         Check("zeepki.st pack track: only that track", core.debugRequests.Count == 1 && pack.Contains(core.debugRequests[0].uid),
             $"queue={core.debugRequests.Count}");
+        await ClearRequests();
+
+        // zeepki.st workshop links: the same item as the Steam link, with the same pack rules.
+        await AddRequest(ZeepkistSingleUrl);
+        Check("zeepki.st workshop, single: its track added", core.debugRequests.Count == 1 && single1.Contains(core.debugRequests[0].uid),
+            $"queue={core.debugRequests.Count}");
+        await ClearRequests();
+        await AddRequest(ZeepkistPackUrl);
+        Check($"zeepki.st workshop, pack: trimmed to the limit of {PackCap}",
+            core.debugRequests.Count == Math.Min(PackCap, pack.Count) && core.debugRequests.All(r => pack.Contains(r.uid)),
+            $"queue={core.debugRequests.Count}, pack={pack.Count}");
+        await ClearRequests();
+        await AddRequest(ZeepkistPackUrl, r => r.AllowPacks = false);
+        Check("zeepki.st workshop, pack: refused with allowPacks off", core.debugRequests.Count == 0 && W2PCore.debugLastRefusal == "packNotAllowed",
+            $"queue={core.debugRequests.Count}, reason={W2PCore.debugLastRefusal}");
         await ClearRequests();
 
         // Search

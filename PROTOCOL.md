@@ -42,7 +42,7 @@ Every message is a JSON object with `"type":"workshop2playlist"` and an `action`
 | `type` | yes | `"workshop2playlist"` |
 | `v` | yes | Protocol version. Use `2`. |
 | `action` | yes | `"addRequest"` |
-| `value` | yes | What the viewer typed, as is. The mod finds a Steam Workshop link or a zeepki.st level link anywhere in it. With no link, it searches by track name (`name`, `name by author` or `by author`), unless the streamer turned search off. |
+| `value` | yes | What the viewer typed, as is. The mod finds a Steam Workshop link, a zeepki.st workshop link (`zeepki.st/workshop/<id>`, treated like the Steam link) or a zeepki.st level link anywhere in it. With no link, it searches by track name (`name`, `name by author` or `by author`), unless the streamer turned search off. |
 | `user` | for replies | `{ "id", "login", "name" }`. `name` is shown in messages. `id` (or `login` when there is no id) identifies the viewer for the per-user request limit, so use a stable id when you have one. The mod only reports the result back when `user` is set. |
 | `source` | no | A label of your choice, such as `"reward"`, `"command"` or `"tip"`. The mod doesn't use it; it sends it back with the result, so you can tell what to refund. |
 | `rewardId` | no | Sent back with the result. |
