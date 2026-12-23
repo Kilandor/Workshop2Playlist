@@ -1164,12 +1164,10 @@ public class CPHInline
         }
 
         // Streamer.bot's input dialog treats an empty answer like Cancel, so "0" is the way back.
-        // From a list or a setting it returns to the menu without changing anything.
+        // From a list or a setting it returns to the menu without changing anything. A new reward
+        // whose settings weren't finished stays closed.
         if (input == "0" && step != "menu")
         {
-            // A new reward left on its defaults is finished, so it doesn't stay closed.
-            if (step == "settings")
-                FinishNewReward(config, state);
             state["step"] = "menu";
             SaveSetupState(state);
             CPH.SetGlobalVar(SetupContinueVar, true, false);
