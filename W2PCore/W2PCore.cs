@@ -1117,6 +1117,7 @@ public partial class W2PCore
         argsObj["status"] = added;
         if (reason != null)
             argsObj["reason"] = reason;
+        argsObj["chatReply"] = ChatReplies.For(argsObj);
         ToolLink.RunAction("W2PHandleRedmptionStatus", argsObj);
     }
 

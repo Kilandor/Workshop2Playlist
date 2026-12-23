@@ -153,6 +153,7 @@ Streamer.bot refunds a redeem that isn't acknowledged within 20 seconds, because
 | --- | --- | --- |
 | `status` | always | `true` when added, `false` when refused. |
 | `reason` | refused | Why (see the table below). |
+| `chatReply` | always (1.6.1 or newer) | The reply for the viewer, ready to post in chat. It doesn't mention a refund, so add that yourself if you refunded the request. |
 | `v`, `user`, `rewardId`, `redemptionId`, `source` | always | Copied from the request. |
 | `id` | when known | What was asked for: a workshop id, or a zeepki.st level id. |
 | `idType` | always | `"workshop"`, `"zeepkist"` or `"search"`. |
@@ -171,6 +172,7 @@ A track that was added:
 "args": {
   "v": 2,
   "status": true,
+  "chatReply": "@Viewer Thanks! Black Hole Sun by Kilandor has been added.",
   "user": "Viewer",
   "rewardId": "a1b2c3",
   "redemptionId": "d4e5f6",
@@ -195,6 +197,7 @@ A search that matched several tracks:
   "v": 2,
   "status": false,
   "reason": "ambiguous",
+  "chatReply": "@Viewer 14 tracks match \"sun\", e.g. Black Hole Sun by Kilandor; Sunset Drive by Someone. Please be more specific: add \"by <author>\" or use a zeepki.st link.",
   "user": "Viewer",
   "rewardId": "",
   "redemptionId": "",
@@ -226,7 +229,7 @@ Reasons:
 | `tooLong` | Every track is over `maxAuthorTimeSec`. |
 | `error` | Anything else (backend or download failure). Check the game's log. |
 
-Refused requests are meant to be refunded. Streamer.bot does that for channel point redeems and posts a chat reply for each reason; its default replies are in `StreamerBot/W2P.cs`, which you can reuse as wording.
+Refused requests are meant to be refunded. Streamer.bot does that for channel point redeems and posts `chatReply`, followed by "You have been refunded." when it did. New reasons can be added later, so handle one you don't know like `error`; `chatReply` always fits the reason.
 
 ### UpdateTrackQueueCount
 

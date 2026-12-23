@@ -31,7 +31,7 @@ An older import still works with the new mod as long as UDP stays on in Streamer
 2. Import **[ZtreamerBot-Dispatcher.sb](https://github.com/Kilandor/ZtreamerBot/blob/master/Examples/StreamerBot/ZtreamerBot-Dispatcher.sb)** from ZtreamerBot. This adds the connection to the game. With Zeepkist running, check that **ZtreamerBot** is connected in Servers/Clients > WebSocket Clients, and that **Auto Connect** is on for it.
 3. Go to Platforms > Twitch > **Channel Point Rewards** and create the track request reward there (right-click > **Add**). Turn **User Input Required** on and leave **Redemption Skips Queue** off. Make it in Streamer.bot, not on the Twitch dashboard, or refunds won't work.
 4. To open setup at any time, go to Actions, click **\*\* W2P Setup**, then right-click its **Test** trigger and choose **Test Trigger**.
-5. Choose **Add a reward**, pick your reward, and answer its limits (or keep the defaults to use the mod's settings). You can add more than one reward, each with its own limits.
+5. Choose **Add a reward**, pick your reward, then **Default all** to use the mod's settings, or choose each limit yourself. You can add more than one reward, each with its own limits.
 6. The top of the menu says whether Streamer.bot is connected to Zeepkist. In the same menu, choose whether rewards are **paused** or **disabled** while requests are off, and which Stream Deck button shows the request count. Choose **Done** when finished.
 7. Go to Commands and enable **!w2ptoggle** (also **!toggletrackrequest** and **!ttr**, moderators only). Requests start off when Streamer.bot starts or a stream goes live.
 8. Use **!ttr** to turn requests on and try it out.
@@ -41,7 +41,7 @@ Alt-Stream redeems work through the [Alt-Stream Streamer.bot integration](https:
 1. Install the Alt-Stream integration by following its own instructions, then do the **Streamer.bot Setup** above (you can skip the Twitch reward steps if you only stream on Alt-Stream).
 2. On Alt-Stream, create the track request reward and turn its user input on.
 3. Run **\*\* W2P Setup** again, choose **Platforms** and turn **Alt-Stream** on. This also turns on the same chat commands as on Twitch (**!ttr**, **!w2pnext** and the rest, with the same permissions) for Alt-Stream chat. Turn **Twitch** off there if you don't use it (this also closes its track request rewards).
-4. Choose **Add a reward**, then **Alt-Stream**, pick your reward from the list (it has to be enabled on Alt-Stream to show up), and answer its limits. If the list can't be read, setup asks for the reward's name instead.
+4. Choose **Add a reward**, then **Alt-Stream**, pick your reward from the list (it has to be enabled on Alt-Stream to show up), and set its limits the same way. If the list can't be read, setup asks for the reward's name instead.
 
 Alt-Stream rewards can't be paused or disabled by W2P. While requests are off (**!ttr**), Alt-Stream redeems are refunded automatically, with a chat message. Replies to Alt-Stream requests go to Alt-Stream chat, and "requests on/off" announcements go to every platform that's turned on.
 
