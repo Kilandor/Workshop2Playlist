@@ -118,7 +118,8 @@ public partial class W2PCore
         string apiUrlBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?workshopUrl=";
         string apiSearchBase = "https://zeepkist.kilandor.com/workshop2playlist/index.php?search=";
         // Accept the link anywhere in the text, in any of Steam's URL forms, a zeepki.st workshop
-        // link (the same workshop item, so the same pack rules), or a zeepki.st level link (one track, picked out of whichever workshop item holds it by the backend). A v2
+        // link (the same workshop item, so the same pack rules), or a zeepki.st level link (one
+        // track, picked out of whichever workshop item holds it by the backend). A v2
         // request is what the viewer typed, so it needs a real link; v1 and local callers pass a
         // URL that was already picked out, so it's used as given if it isn't in a known form.
         string foundUrl = RequestInfo.FindWorkshopUrl(workshopUrl);
